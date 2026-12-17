@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     lmstudio_api_key: str = "lm-studio"
     embedding_model: str = "text-embedding-nomic-embed-text-v1.5"
     chat_model: str = ""  # empty = first loaded non-embedding model
+    thinking: bool = True  # let reasoning models think before answering (slower)
     chunk_chars: int = 2000
     chunk_overlap: int = 200
     embed_batch: int = 32

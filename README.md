@@ -27,8 +27,13 @@ uv run kb import ~/OneNote/Computer      # a notebook folder, a .one file, or a 
 uv run kb stats
 uv run kb search "router firmware update"
 uv run kb show 398                             # full page text by id
-uv run kb ask "Which local model was best for transcripts?"   # needs a chat model loaded in LM Studio
+uv run kb ask "Which local model was best for transcripts?"   # one-off answer; needs a chat model loaded in LM Studio
+uv run kb chat                                 # interactive chat with your notes (LM Studio chat model)
 ```
+
+`kb chat` retrieves notes for every question, keeps the last few exchanges so follow-up questions work, and streams the answer. Inside the chat, `/sources` lists the pages used for the last answer, `/show N` prints a page, `/think on|off` toggles thinking, `/clear` starts over, and `/quit` exits. Options: `--notebook NAME`, `-n` (pages per question), `--history` (exchanges kept), `--no-think`. Pick the model with `KB_CHAT_MODEL`, e.g. `KB_CHAT_MODEL=qwen/qwen3-14b uv run kb chat`.
+
+**Thinking:** reasoning models (Qwen3, gemma-4 thinking, etc.) think before answering, which is often much slower. `--no-think` (on `kb chat` and `kb ask`) or `KB_THINKING=false` skips the thinking step. It sends `reasoning_effort="none"`, and falls back to Qwen's `/no_think` switch if the server rejects that.
 
 - **Re-importing:** run the same command again. Unchanged pages are skipped, edited pages are re-indexed, and deleted pages/sections are removed.
 - **No embedding model:** if LM Studio isn't running or has no embedding model loaded, import still works with keyword search only. Run `kb embed` later to add the embeddings.
@@ -74,6 +79,7 @@ Set these as environment variables or in a `.env` file:
 | `KB_LMSTUDIO_URL` | `http://localhost:1234/v1` |
 | `KB_EMBEDDING_MODEL` | `text-embedding-nomic-embed-text-v1.5` |
 | `KB_CHAT_MODEL` | first loaded non-embedding model |
+| `KB_THINKING` | `true` (set `false` to skip reasoning by default) |
 | `KB_CHUNK_CHARS` / `KB_CHUNK_OVERLAP` | `2000` / `200` |
 
 ## Tests

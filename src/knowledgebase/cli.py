@@ -106,7 +106,13 @@ def show(page_id: int):
 
 
 @app.command()
-def ask(question: str, limit: Annotated[int, typer.Option("--limit", "-n")] = 6):
+def ask(
+    question: str,
+    limit: Annotated[int, typer.Option("--limit", "-n")] = 6,
+    think: Annotated[
+        bool | None, typer.Option("--think/--no-think", help="Let reasoning models think first (default: KB_THINKING)")
+    ] = None,
+):
     """Answer a question from your notes with the LM Studio chat model."""
     from .embeddings import LMStudio
 
@@ -121,10 +127,118 @@ def ask(question: str, limit: Annotated[int, typer.Option("--limit", "-n")] = 6)
             [
                 {"role": "system", "content": ASK_PROMPT.format(context=context)},
                 {"role": "user", "content": question},
-            ]
+            ],
+            thinking=settings.thinking if think is None else think,
         )
     console.print(answer, markup=False, highlight=False)
     console.print("\n[dim]Sources: " + "; ".join(f"[{h.page_id}] {h.path}" for h in hits) + "[/]")
+
+
+CHAT_SYSTEM = """You are a helpful assistant answering questions from the user's personal OneNote notes.
+Each user message comes with notes retrieved for it. Use them, and the earlier conversation, to answer.
+If the notes don't contain the answer, say so instead of guessing.
+Cite the pages you used by their [page_id N] tag."""
+
+CHAT_HELP = "Commands: /sources (pages used for the last answer), /show N (print page N), /think on|off, /clear, /quit"
+
+
+@app.command()
+def chat(
+    limit: Annotated[int, typer.Option("--limit", "-n", help="Pages retrieved per question")] = 6,
+    notebook: Annotated[str | None, typer.Option("--notebook")] = None,
+    history: Annotated[int, typer.Option(help="Previous exchanges kept in context")] = 4,
+    think: Annotated[
+        bool | None, typer.Option("--think/--no-think", help="Let reasoning models think first (default: KB_THINKING)")
+    ] = None,
+):
+    """Interactive chat with your notes, using the LM Studio chat model."""
+    from .embeddings import LMStudio
+
+    store = _store()
+    lm = LMStudio(settings)
+    try:
+        model = lm.chat_model()
+    except Exception as e:  # noqa: BLE001
+        raise typer.Exit(f"LM Studio chat unavailable: {e}") from None
+    thinking = settings.thinking if think is None else think
+    console.print(
+        f"[bold]Chatting with your notes[/] using [cyan]{model}[/] (thinking {'on' if thinking else 'off'}). "
+        f"{CHAT_HELP}\n"
+    )
+
+    turns: list[tuple[str, str]] = []  # (user message with retrieved notes, answer)
+    last_hits = []
+    prev_question = ""
+    while True:
+        try:
+            question = console.input("[bold green]you>[/] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print()
+            break
+        if not question:
+            continue
+        if question.lower() in ("/quit", "/exit", "/q", "quit", "exit"):
+            break
+        if question == "/clear":
+            turns, last_hits, prev_question = [], [], ""
+            console.print("[dim]Conversation cleared.[/]")
+            continue
+        if question == "/sources":
+            for h in last_hits:
+                console.print(f"  [cyan][{h.page_id}][/] {h.path}")
+            if not last_hits:
+                console.print("[dim]No sources yet.[/]")
+            continue
+        if question.startswith("/show"):
+            arg = question.removeprefix("/show").strip()
+            p = store.get_page(int(arg)) if arg.isdigit() else None
+            if p is None:
+                console.print("[dim]Usage: /show <page_id>[/]")
+            else:
+                console.print(f"[bold]{p['title']}[/]")
+                console.print(p["text"], markup=False, highlight=False)
+            continue
+        if question.startswith("/think"):
+            arg = question.removeprefix("/think").strip().lower()
+            thinking = {"on": True, "off": False}.get(arg, not thinking)
+            console.print(f"[dim]Thinking {'on' if thinking else 'off'}.[/]")
+            continue
+        if question.startswith("/"):
+            console.print(f"[dim]{CHAT_HELP}[/]")
+            continue
+
+        # Include the previous question so follow-ups ("what about the other one?") still retrieve well
+        query = f"{prev_question} {question}" if prev_question else question
+        hits = store.search(query, _query_vec(store, query), limit=limit, notebook=notebook)
+        last_hits, prev_question = hits, question
+        notes = "\n\n".join(f"[page_id {h.page_id}] {h.path}\n{h.text}" for h in hits) or "(no matching notes)"
+        user_msg = f"Notes:\n{notes}\n\nQuestion: {question}"
+
+        messages = [{"role": "system", "content": CHAT_SYSTEM}]
+        for u, a in turns[-history:] if history > 0 else []:
+            messages += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
+        messages.append({"role": "user", "content": user_msg})
+
+        answer: list[str] = []
+        status = console.status("thinking…" if thinking else "…")
+        status.start()
+        try:
+            for piece in lm.chat_stream(messages, thinking=thinking):
+                if not answer:
+                    status.stop()
+                    console.print("[bold blue]kb>[/] ", end="")
+                answer.append(piece)
+                console.print(piece, end="", markup=False, highlight=False, soft_wrap=True)
+        except KeyboardInterrupt:
+            console.print("\n[dim](stopped)[/]", end="")
+        except Exception as e:  # noqa: BLE001
+            status.stop()
+            console.print(f"\n[red]LM Studio error: {e}[/]")
+            continue
+        finally:
+            status.stop()
+        console.print("\n")
+        turns.append((user_msg, "".join(answer)))
 
 
 @app.command()

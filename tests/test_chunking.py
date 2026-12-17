@@ -25,3 +25,11 @@ def test_very_long_line_is_hard_split():
 
 def test_empty_text_still_returns_header():
     assert chunk_text("", "H") == ["H"]
+
+
+def test_strip_thinking_across_pieces():
+    from knowledgebase.embeddings import strip_thinking
+
+    pieces = ["<thi", "nk>reasoning ", "here</th", "ink>\n\nHello", " <", "b>world"]
+    assert "".join(strip_thinking(iter(pieces))) == "Hello <b>world"
+    assert "".join(strip_thinking(iter(["\n\n  plain answer"]))) == "plain answer"
