@@ -281,7 +281,25 @@ Each user message comes with notes retrieved for it. Use them, and the earlier c
 If the notes don't contain the answer, say so instead of guessing.
 Cite the pages you used by their [page_id N] tag."""
 
-CHAT_HELP = "Commands: /sources (pages used for the last answer), /show N (print page N), /save N [path] (save page as .md), /think on|off, /clear, /quit"
+CHAT_COMMANDS = [
+    ("/help", "list these commands"),
+    ("/sources", "pages used for the last answer"),
+    ("/show N", "print page N"),
+    ("/save N [path]", "save page N as Markdown (folder or file.md; default: current folder)"),
+    ("/savechat [path]", "save this whole session as Markdown (also /export)"),
+    ("/think [on|off]", "turn the model's thinking on or off (no argument toggles)"),
+    ("/clear", "forget the conversation so far (the saved session keeps it)"),
+    ("/quit", "leave the chat (also /exit, /q, Ctrl-D)"),
+]
+
+
+def _print_chat_help() -> None:
+    from rich.markup import escape
+
+    t = Table(show_header=False, box=None, padding=(0, 2, 0, 1))
+    for cmd, desc in CHAT_COMMANDS:
+        t.add_row(f"[cyan]{escape(cmd)}[/]", escape(desc))
+    console.print(t)
 
 
 @app.command()
@@ -305,11 +323,15 @@ def chat(
     thinking = settings.thinking if think is None else think
     console.print(
         f"[bold]Chatting with your notes[/] using [cyan]{model}[/] (thinking {'on' if thinking else 'off'}). "
-        f"{CHAT_HELP}\n"
+        "Type /help for commands.\n"
     )
 
     read_line = _line_reader("[bold green]you>[/] ", settings.db_path.parent / "chat_history")
     turns: list[tuple[str, str]] = []  # (user message with retrieved notes, answer)
+    session: list[tuple[str, str, list]] = []  # (question, answer, hits) for /savechat; survives /clear
+    from datetime import datetime
+
+    started = datetime.now()
     last_hits = []
     prev_question = ""
     while True:
@@ -341,7 +363,18 @@ def chat(
                 console.print(f"[bold]{p['title']}[/]")
                 console.print(p["text"], markup=False, highlight=False)
             continue
-        if question.startswith("/save"):
+        if question.split()[0] in ("/savechat", "/export"):
+            from .markdown import save_chat
+
+            if not session:
+                console.print("[dim]Nothing to save yet.[/]")
+            else:
+                arg = question.split(maxsplit=1)[1:]
+                dest = save_chat(session, model, started, Path(arg[0]) if arg else Path("."))
+                n = len(session)
+                console.print(f"[dim]Saved {n} exchange{'s' * (n != 1)} to {dest}[/]")
+            continue
+        if question.split()[0] == "/save":
             from .markdown import save_page
 
             parts = question.split(maxsplit=2)
@@ -357,8 +390,12 @@ def chat(
             thinking = {"on": True, "off": False}.get(arg, not thinking)
             console.print(f"[dim]Thinking {'on' if thinking else 'off'}.[/]")
             continue
+        if question in ("/help", "/?", "/h"):
+            _print_chat_help()
+            continue
         if question.startswith("/"):
-            console.print(f"[dim]{CHAT_HELP}[/]")
+            console.print(f"[dim]Unknown command {question.split()[0]}. Commands:[/]")
+            _print_chat_help()
             continue
 
         # Include the previous question so follow-ups ("what about the other one?") still retrieve well
@@ -393,6 +430,7 @@ def chat(
             status.stop()
         console.print("\n")
         turns.append((user_msg, "".join(answer)))
+        session.append((question, "".join(answer), hits))
 
 
 @app.command()

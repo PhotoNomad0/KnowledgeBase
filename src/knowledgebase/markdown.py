@@ -84,3 +84,26 @@ def save_page(page, dest: Path) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(page_to_markdown(page), encoding="utf-8")
     return dest
+
+
+def chat_to_markdown(exchanges, model: str, started) -> str:
+    """A chat session as Markdown. ``exchanges``: (question, answer, hits) tuples, where hits
+    have ``page_id`` and ``path``; ``started`` is a datetime."""
+    out = [f"# Chat with notes, {started:%Y-%m-%d %H:%M}", "", f"*Model: {model}*", ""]
+    for question, answer, hits in exchanges:
+        out += ["## " + " ".join(question.split()), "", answer.strip() or "*(no answer)*", ""]
+        if hits:
+            out += ["**Sources:**", ""] + [f"- [{h.page_id}] {h.path}" for h in hits] + [""]
+    return "\n".join(out)
+
+
+def save_chat(exchanges, model: str, started, dest: Path) -> Path:
+    """Write the session to ``dest``: a .md file path, or a directory to put it in."""
+    dest = dest.expanduser()
+    if dest.suffix.lower() != ".md":
+        dest.mkdir(parents=True, exist_ok=True)
+        dest = dest / f"Chat {started:%Y-%m-%d %H%M}.md"
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(chat_to_markdown(exchanges, model, started), encoding="utf-8")
+    return dest
