@@ -12,10 +12,10 @@ A Python 3.13 / uv project that imports OneNote notebooks (`.one` files, folders
 uv sync                                   # install (the project is a package; the `kb` script comes from cli.py)
 uv run pytest                             # all tests
 uv run pytest tests/test_store.py::test_upsert_search_and_replace   # single test
-KB_SAMPLE_NOTEBOOK=~/OneNote/Computer uv run pytest tests/test_parse.py   # parse a real notebook
+KB_SAMPLE_NOTEBOOK=/path/to/notebook uv run pytest tests/test_parse.py   # parse a real notebook
 uv run kb import <folder|.one|.onepkg>    # incremental: unchanged pages skipped, removed ones deleted
 uv run kb import "Computer 20261112" --strip-date   # or --as Computer: update an existing notebook from a newer export
-uv run kb import-all ~/OneNote [--dry-run]   # every export folder in it, dates stripped, newest export per name
+uv run kb import-all <folder> [--dry-run]          # every export folder in it, dates stripped, newest export per name
 uv run kb remove <notebook> [-y]          # delete a notebook from the KB
 uv run kb embed                           # backfill embeddings (needs LM Studio + embedding model loaded)
 uv run kb search "query" / kb show <page_id> / kb stats / kb ask "question"

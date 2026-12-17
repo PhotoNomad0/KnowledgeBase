@@ -23,8 +23,8 @@ lms load text-embedding-nomic-embed-text-v1.5
 ## Usage
 
 ```sh
-uv run kb import ~/OneNote/Computer      # a notebook folder, a .one file, or a .onepkg
-uv run kb import-all ~/OneNote            # every notebook export in a folder, dates stripped from names
+uv run kb import ~/OneNote/Computer           # a notebook folder, a .one file, or a .onepkg
+uv run kb import-all ~/OneNote                 # every notebook export in a folder, dates stripped from names
 uv run kb remove "Old Notebook"                # delete a notebook from the KB
 uv run kb stats
 uv run kb search "router firmware update"
@@ -81,7 +81,7 @@ The server provides these tools: `search_notes`, `get_page`, `list_notebooks`, `
 claude mcp add onenote-kb -- uv --directory /path/to/KnowledgeBase run kb serve-mcp
 ```
 
-**Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json`):
+**Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json`; Claude Desktop needs the full path to `uv`, from `which uv`):
 
 ```json
 {
