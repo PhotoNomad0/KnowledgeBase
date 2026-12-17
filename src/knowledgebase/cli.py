@@ -20,6 +20,28 @@ Cite the pages you used by their [page_id N] tag.
 {context}"""
 
 
+def _line_reader(prompt_markup: str, history_file: Path):
+    """Return a function that reads one line with full editing (arrows, backspace, delete, history).
+
+    Falls back to plain input when stdin isn't a terminal (e.g. piped input).
+    """
+    import sys
+
+    if not sys.stdin.isatty():
+        return lambda: console.input(prompt_markup)
+
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.formatted_text import ANSI
+    from prompt_toolkit.history import FileHistory
+
+    history_file.parent.mkdir(parents=True, exist_ok=True)
+    session = PromptSession(history=FileHistory(str(history_file)))
+    with console.capture() as cap:  # render the Rich markup to ANSI once
+        console.print(prompt_markup, end="")
+    prompt = ANSI(cap.get())
+    return lambda: session.prompt(prompt)
+
+
 def _store() -> Store:
     return Store(settings.db_path)
 
@@ -106,6 +128,27 @@ def show(page_id: int):
 
 
 @app.command()
+def save(
+    page_ids: Annotated[list[int], typer.Argument(help="Page id(s), from `kb search` or `kb chat` /sources")],
+    output: Annotated[
+        Path, typer.Option("--output", "-o", help="A folder, or a .md file path when saving one page")
+    ] = Path("."),
+):
+    """Save page(s) as Markdown files."""
+    from .markdown import save_page
+
+    if len(page_ids) > 1 and output.suffix.lower() == ".md":
+        raise typer.BadParameter("give a folder, not a .md file, when saving several pages", param_hint="--output")
+    store = _store()
+    for pid in page_ids:
+        p = store.get_page(pid)
+        if p is None:
+            console.print(f"[red]No page {pid}[/]")
+            continue
+        console.print(f"Saved [cyan][{pid}][/] {p['title']} -> {save_page(p, output)}")
+
+
+@app.command()
 def ask(
     question: str,
     limit: Annotated[int, typer.Option("--limit", "-n")] = 6,
@@ -139,7 +182,7 @@ Each user message comes with notes retrieved for it. Use them, and the earlier c
 If the notes don't contain the answer, say so instead of guessing.
 Cite the pages you used by their [page_id N] tag."""
 
-CHAT_HELP = "Commands: /sources (pages used for the last answer), /show N (print page N), /think on|off, /clear, /quit"
+CHAT_HELP = "Commands: /sources (pages used for the last answer), /show N (print page N), /save N [path] (save page as .md), /think on|off, /clear, /quit"
 
 
 @app.command()
@@ -166,12 +209,13 @@ def chat(
         f"{CHAT_HELP}\n"
     )
 
+    read_line = _line_reader("[bold green]you>[/] ", settings.db_path.parent / "chat_history")
     turns: list[tuple[str, str]] = []  # (user message with retrieved notes, answer)
     last_hits = []
     prev_question = ""
     while True:
         try:
-            question = console.input("[bold green]you>[/] ").strip()
+            question = read_line().strip()
         except (EOFError, KeyboardInterrupt):
             console.print()
             break
@@ -197,6 +241,17 @@ def chat(
             else:
                 console.print(f"[bold]{p['title']}[/]")
                 console.print(p["text"], markup=False, highlight=False)
+            continue
+        if question.startswith("/save"):
+            from .markdown import save_page
+
+            parts = question.split(maxsplit=2)
+            p = store.get_page(int(parts[1])) if len(parts) > 1 and parts[1].isdigit() else None
+            if p is None:
+                console.print("[dim]Usage: /save <page_id> [folder or file.md][/]")
+            else:
+                dest = save_page(p, Path(parts[2]) if len(parts) > 2 else Path("."))
+                console.print(f"[dim]Saved to {dest}[/]")
             continue
         if question.startswith("/think"):
             arg = question.removeprefix("/think").strip().lower()

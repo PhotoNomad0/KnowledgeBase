@@ -16,6 +16,7 @@ KB_SAMPLE_NOTEBOOK=~/OneNote/Computer uv run pytest tests/test_parse.py   # pars
 uv run kb import <folder|.one|.onepkg>    # incremental: unchanged pages skipped, removed ones deleted
 uv run kb embed                           # backfill embeddings (needs LM Studio + embedding model loaded)
 uv run kb search "query" / kb show <page_id> / kb stats / kb ask "question"
+uv run kb save <page_id>... -o <dir|file.md>   # export pages as Markdown (markdown.py)
 uv run kb chat                            # interactive RAG chat via LM Studio (needs a chat model loaded)
 uv run kb serve-mcp                       # MCP server on stdio
 ```
@@ -51,6 +52,8 @@ Pipeline (`ingest.import_path`): `onenote.extract.iter_one_files` → `onenote.p
 - Tools: `search_notes`, `get_page`, `list_notebooks`, `list_pages`.
 - Stdout is the protocol channel, so don't print there. Logging goes to stderr.
 
-`kb chat` (in `cli.py`) re-runs retrieval every turn, using the previous question plus the current one so follow-ups retrieve well. It sends the last `--history` exchanges, with their retrieved notes, back to the model. `embeddings.strip_thinking` removes `<think>` blocks from the stream. Thinking off (`--no-think`, `/think off`, `KB_THINKING=false`) sends `reasoning_effort="none"`, which LM Studio honors (tested with qwen3: 10s down to 0.3s). If the server rejects it, `LMStudio._create` retries with `/no_think` appended. With thinking on, LM Studio streams reasoning in a separate `reasoning_content` delta, not in `content`.
+`kb chat` reads input through prompt_toolkit (`_line_reader`, history in `data/chat_history`). It falls back to plain `console.input` when stdin isn't a TTY, so piping commands into it still works for testing. It re-runs retrieval every turn, using the previous question plus the current one so follow-ups retrieve well. It sends the last `--history` exchanges, with their retrieved notes, back to the model. `embeddings.strip_thinking` removes `<think>` blocks from the stream. Thinking off (`--no-think`, `/think off`, `KB_THINKING=false`) sends `reasoning_effort="none"`, which LM Studio honors (tested with qwen3: 10s down to 0.3s). If the server rejects it, `LMStudio._create` retries with `/no_think` appended. With thinking on, LM Studio streams reasoning in a separate `reasoning_content` delta, not in `content`.
+
+Page text format (produced by `parse.py`, consumed by `markdown.py`): two spaces of indent per outline level, and table rows as `| a | b |` lines. `markdown.page_to_markdown` turns depth-0 lines into paragraphs, deeper lines into nested bullets, and runs of table rows into tables (first row becomes the header).
 
 Embeddings (`embeddings.LMStudio`) add the nomic `search_query:` / `search_document:` prefixes when the model name contains "nomic".
