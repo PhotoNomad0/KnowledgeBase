@@ -37,6 +37,12 @@ uv run kb chat                                 # interactive chat with your note
 **Thinking:** reasoning models (Qwen3, gemma-4 thinking, etc.) think before answering, which is often much slower. `--no-think` (on `kb chat` and `kb ask`) or `KB_THINKING=false` skips the thinking step. It sends `reasoning_effort="none"`, and falls back to Qwen's `/no_think` switch if the server rejects that.
 
 - **Re-importing:** run the same command again. Unchanged pages are skipped, edited pages are re-indexed, and deleted pages/sections are removed.
+- **Newer exports of the same notebook:** pages are matched by *notebook name* + section path + OneNote's internal page id, not by file location. To update `Computer` from a dated export such as `Computer 20261112`, use either:
+  - `kb import "Computer 20261112" --strip-date`: drops a trailing date from the folder name (`20261112`, `2026-11-12`, `(11-12-2026)`, …). Set `KB_STRIP_DATE=true` to make this the default.
+  - `kb import "Some Export" --as Computer`: picks the notebook name explicitly.
+
+  Without either, the export is imported as a separate notebook named `Computer 20261112`.
+- **Removing a notebook:** `kb remove "Computer 20261112"` deletes its pages, chunks and embeddings (it asks first; `-y` skips the question). Your OneNote files are never touched.
 - **No embedding model:** if LM Studio isn't running or has no embedding model loaded, import still works with keyword search only. Run `kb embed` later to add the embeddings.
 - **Changing embedding model:** set `KB_EMBEDDING_MODEL`, then run `kb reset-embeddings && kb embed`.
 
@@ -76,10 +82,11 @@ Set these as environment variables or in a `.env` file:
 
 | Variable | Default |
 |---|---|
-| `KB_DB_PATH` | `data/kb.sqlite` |
+| `KB_DB_PATH` | `data/kb.sqlite` (`~` is expanded; relative paths are relative to the project) |
 | `KB_LMSTUDIO_URL` | `http://localhost:1234/v1` |
 | `KB_EMBEDDING_MODEL` | `text-embedding-nomic-embed-text-v1.5` |
 | `KB_CHAT_MODEL` | first loaded non-embedding model |
+| `KB_STRIP_DATE` | `false` (set `true` to always strip trailing dates from notebook folder names) |
 | `KB_THINKING` | `true` (set `false` to skip reasoning by default) |
 | `KB_CHUNK_CHARS` / `KB_CHUNK_OVERLAP` | `2000` / `200` |
 

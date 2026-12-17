@@ -9,6 +9,7 @@ from .chunking import chunk_text
 from .config import Settings
 from .embeddings import LMStudio
 from .onenote import iter_one_files, parse_one_file
+from .onenote.extract import is_whole_notebook, notebook_name_for
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ class ImportReport:
     pages_unchanged: int = 0
     pages_removed: int = 0
     chunks_embedded: int = 0
+    notebook: str = ""
     errors: list[str] = field(default_factory=list)
     embed_error: str = ""
 
@@ -30,10 +32,24 @@ def _hash(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
-def import_path(path: Path, store: Store, cfg: Settings, progress=None) -> ImportReport:
-    rep = ImportReport()
+def import_path(
+    path: Path,
+    store: Store,
+    cfg: Settings,
+    progress=None,
+    notebook: str | None = None,
+    strip_dates: bool = False,
+) -> ImportReport:
+    """Import a notebook folder, .onepkg or .one file.
+
+    Pages are matched by notebook name + section path + OneNote page id, so importing a newer
+    copy of a notebook under the same name (``notebook``, or the folder name with ``strip_dates``)
+    updates it in place.
+    """
+    name = notebook or notebook_name_for(path, strip_dates)
+    rep = ImportReport(notebook=name)
     seen_sources: set[str] = set()
-    for sf in iter_one_files(path):
+    for sf in iter_one_files(path, name):
         rep.sections += 1
         seen_sources.add(sf.source_key)
         if progress:
@@ -78,14 +94,10 @@ def import_path(path: Path, store: Store, cfg: Settings, progress=None) -> Impor
         store.delete_pages(stale)
         rep.pages_removed += len(stale)
 
-    # Sections that disappeared from a re-imported notebook folder
-    if path.expanduser().is_dir():
-        prefix = path.expanduser().resolve().as_posix() + "/"
-        rows = store.db.execute(
-            "SELECT id, source_key FROM pages WHERE source_key LIKE ? ESCAPE '\\'",
-            (prefix.replace("%", "\\%").replace("_", "\\_") + "%",),
-        ).fetchall()
-        gone = [r[0] for r in rows if r[1] not in seen_sources]
+    # Sections that disappeared: only when a whole notebook was imported (not a single .one file)
+    # (sections that failed to parse are in seen_sources, so their pages are kept)
+    if is_whole_notebook(path):
+        gone = [pid for pid, key in store.notebook_sources(name) if key not in seen_sources]
         store.delete_pages(gone)
         rep.pages_removed += len(gone)
 

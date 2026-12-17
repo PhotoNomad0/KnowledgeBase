@@ -14,6 +14,8 @@ uv run pytest                             # all tests
 uv run pytest tests/test_store.py::test_upsert_search_and_replace   # single test
 KB_SAMPLE_NOTEBOOK=~/OneNote/Computer uv run pytest tests/test_parse.py   # parse a real notebook
 uv run kb import <folder|.one|.onepkg>    # incremental: unchanged pages skipped, removed ones deleted
+uv run kb import "Computer 20261112" --strip-date   # or --as Computer: update an existing notebook from a newer export
+uv run kb remove <notebook> [-y]          # delete a notebook from the KB
 uv run kb embed                           # backfill embeddings (needs LM Studio + embedding model loaded)
 uv run kb search "query" / kb show <page_id> / kb stats / kb ask "question"
 uv run kb save <page_id>... -o <dir|file.md>   # export pages as Markdown (markdown.py)
@@ -23,7 +25,7 @@ uv run kb serve-mcp                       # MCP server on stdio
 
 - **LM Studio:** load the embedding model with `~/.cache/lm-studio/bin/lms load text-embedding-nomic-embed-text-v1.5`.
 - **Shell warning:** the shell has `VIRTUAL_ENV=venv` set, so uv prints a mismatch warning on every command. uv still uses `.venv`, and the stray `venv/` dir is unused.
-- **Settings:** come from `KB_*` env vars or `.env` (`config.py`). The DB defaults to `data/kb.sqlite`, which is gitignored and can be rebuilt by re-importing.
+- **Settings:** come from `KB_*` env vars or `.env` (`config.py`). `KB_DB_PATH` is expanded for `~`, and relative paths resolve against the project root. The DB defaults to `data/kb.sqlite`, which is gitignored and can be rebuilt by re-importing.
 
 ## Architecture
 
@@ -37,7 +39,7 @@ Pipeline (`ingest.import_path`): `onenote.extract.iter_one_files` → `onenote.p
 - **Rendering walks children from the root.** `_PageRenderer` goes root `jcidPageManifestNode` → `jcidPageNode` → title/outlines → outline elements → rich text and tables.
 - **Misleading upstream names.** pyOneNote's property names for child lists are wrong: `ElementChildNodesOfVersionHistory` means ElementChildNodes and `ContentChildNodesOfPageManifest` means ContentChildNodes (see the constants in `parse.py`).
 - **Text decoding.** `TextExtendedAscii` arrives as hex, or as ASCII bytes wrongly decoded as UTF-16LE (`_decode_ascii` handles both). `_clean` strips `﷟HYPERLINK` field codes.
-- **Ids and attachments.** A page's stable id is `page_key = f"{source_key}#{space}"`. Text/PDF attachments become extra pages (`space = "file-<guid>"`).
+- **Ids and attachments.** `SectionFile.source_key` is `notebook/section_group/section`, built from the notebook *name*, not the file location. A page's stable id is `page_key = f"{source_key}#{space}"`. So a re-exported or renamed copy imported under the same name (`kb import --as NAME`, or `--strip-date` via `extract.strip_date`) updates that notebook in place. Whole-notebook imports (folder or .onepkg) also delete pages of sections that no longer exist (`Store.notebook_sources`). Old DBs that used absolute-path keys are rewritten once by `Store._migrate` (`meta.key_version` = 2). Text/PDF attachments become extra pages (`space = "file-<guid>"`).
 
 ### Storage (`store.py`)
 

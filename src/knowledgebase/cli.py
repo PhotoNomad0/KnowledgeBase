@@ -61,16 +61,40 @@ def _query_vec(store: Store, query: str) -> list[float] | None:
 @app.command("import")
 def import_cmd(
     paths: Annotated[list[Path], typer.Argument(help="Notebook folders, .one or .onepkg files")],
+    as_name: Annotated[
+        str | None,
+        typer.Option("--as", help="Import as this notebook name, e.g. a dated export as a newer copy of 'Computer'"),
+    ] = None,
+    strip_date: Annotated[
+        bool | None,
+        typer.Option(
+            "--strip-date/--keep-date",
+            help="Drop a trailing date from the folder name ('Computer 20261112' -> 'Computer'). "
+            "Default: KB_STRIP_DATE",
+        ),
+    ] = None,
 ):
-    """Import (or re-import) OneNote notebooks. Unchanged pages are skipped."""
+    """Import (or re-import) OneNote notebooks. Unchanged pages are skipped.
+
+    Pages are matched by notebook name, so importing a newer export under the same name
+    (via --as or --strip-date) updates that notebook: changed pages are re-indexed, deleted ones removed.
+    """
     from .ingest import import_path
 
+    if as_name and len(paths) > 1:
+        raise typer.BadParameter("--as works with one path at a time", param_hint="--as")
+    strip = settings.strip_date if strip_date is None else strip_date
     store = _store()
+    existing = {r["notebook"] for r in store.list_notebooks()}
     for path in paths:
         with console.status(f"Importing {path}") as status:
-            rep = import_path(path, store, settings, progress=lambda m: status.update(f"{path.name}: {m}"))
+            rep = import_path(
+                path, store, settings, progress=lambda m: status.update(f"{path.name}: {m}"),
+                notebook=as_name, strip_dates=strip,
+            )
+        action = "updated" if rep.notebook in existing else "new"
         console.print(
-            f"[bold]{path}[/]: {rep.sections} sections, {rep.pages_added} added, {rep.pages_updated} updated, "
+            f"[bold]{path}[/] -> notebook [cyan]{rep.notebook}[/] ({action}): {rep.sections} sections, {rep.pages_added} added, {rep.pages_updated} updated, "
             f"{rep.pages_unchanged} unchanged, {rep.pages_removed} removed, {rep.chunks_embedded} chunks embedded"
         )
         for err in rep.errors:
@@ -80,6 +104,23 @@ def import_cmd(
                 f"[yellow]Embedding skipped: {rep.embed_error}[/]\n"
                 "Keyword search works now. Load an embedding model in LM Studio and run `kb embed`."
             )
+
+
+@app.command()
+def remove(
+    notebook: Annotated[str, typer.Argument(help="Notebook name as shown by `kb stats`")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation")] = False,
+):
+    """Remove a notebook (its pages, chunks and embeddings) from the knowledge base."""
+    store = _store()
+    names = {r["notebook"]: r["pages"] for r in store.list_notebooks()}
+    if notebook not in names:
+        known = ", ".join(sorted(names)) or "none"
+        raise typer.BadParameter(f"no notebook named {notebook!r} (have: {known})", param_hint="NOTEBOOK")
+    if not yes and not typer.confirm(f"Remove notebook {notebook!r} ({names[notebook]} pages)?"):
+        raise typer.Abort()
+    n = store.delete_notebook(notebook)
+    console.print(f"Removed {n} pages from {notebook!r}. The OneNote files themselves are untouched.")
 
 
 @app.command()

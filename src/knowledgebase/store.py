@@ -82,6 +82,30 @@ class Store:
         self.db.enable_load_extension(False)
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """v1 keyed sections by absolute file path; v2 by notebook + section path (no re-embedding needed)."""
+        row = self.db.execute("SELECT value FROM meta WHERE key='key_version'").fetchone()
+        if row and int(row[0]) >= 2:
+            return
+        rows = self.db.execute(
+            "SELECT id, page_key, notebook, section_group, section FROM pages ORDER BY imported_at DESC, id DESC"
+        ).fetchall()
+        used: set[str] = set()
+        duplicates: list[int] = []  # same notebook imported from two folders: keep the newest import
+        with self.db:
+            self.db.execute("UPDATE pages SET page_key = 'migrating:' || id")
+            for r in rows:
+                source = "/".join(p for p in (r["notebook"], r["section_group"], r["section"]) if p)
+                key = f"{source}#{r['page_key'].rsplit('#', 1)[-1]}"
+                if key in used:
+                    duplicates.append(r["id"])
+                    continue
+                used.add(key)
+                self.db.execute("UPDATE pages SET source_key = ?, page_key = ? WHERE id = ?", (source, key, r["id"]))
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('key_version', '2')")
+        self.delete_pages(duplicates)
 
     def close(self) -> None:
         self.db.close()
@@ -127,6 +151,14 @@ class Store:
     def page_hashes(self, source_key: str) -> dict[str, tuple[int, str]]:
         rows = self.db.execute("SELECT page_key, id, content_hash FROM pages WHERE source_key = ?", (source_key,))
         return {r[0]: (r[1], r[2]) for r in rows}
+
+    def notebook_sources(self, notebook: str) -> list[tuple[int, str]]:
+        return [(r[0], r[1]) for r in self.db.execute("SELECT id, source_key FROM pages WHERE notebook = ?", (notebook,))]
+
+    def delete_notebook(self, notebook: str) -> int:
+        ids = [pid for pid, _ in self.notebook_sources(notebook)]
+        self.delete_pages(ids)
+        return len(ids)
 
     def delete_pages(self, page_ids: list[int]) -> None:
         with self.db:
