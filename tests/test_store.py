@@ -56,3 +56,16 @@ def test_embedding_dimension_change_is_rejected(tmp_path):
     s.reset_embeddings()
     s.add_embeddings(ids, [[0.1, 0.2, 0.3], [0.3, 0.2, 0.1]])
     assert s.stats()["embedded"] == 2
+
+
+def test_search_per_page(tmp_path):
+    from knowledgebase.store import Store
+
+    s = Store(tmp_path / "kb.sqlite")
+    meta = dict(page_key="k#1", source_key="k", notebook="N", section_group="", section="S", title="Melons",
+                text="", created=None, modified=None, content_hash="h")
+    s.upsert_page(meta, ["H\n\nwatermelon sugar baby", "H\n\nwatermelon orangeglo", "H\n\nwatermelon notes"])
+    assert len(s.search("watermelon", limit=10)) == 1
+    hits = s.search("watermelon", limit=10, per_page=2)
+    assert len(hits) == 2 and {h.page_id for h in hits} == {hits[0].page_id}
+    assert all(isinstance(h.ord, int) for h in hits)

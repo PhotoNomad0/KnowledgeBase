@@ -5,7 +5,7 @@ Import OneNote notebooks (`.one` / `.onepkg`) into a local, searchable knowledge
 - **Parsing:** [pyOneNote](https://github.com/DissectMalware/pyOneNote) with fixes in `src/knowledgebase/onenote/_pyonenote_fixes.py`. Each page is rebuilt from its newest revision: title, nested outlines and tables. Text from `.txt`/`.pdf` attachments is indexed as separate pages.
 - **Storage:** a single SQLite file (`data/kb.sqlite`). It holds an FTS5 keyword index and a [sqlite-vec](https://github.com/asg017/sqlite-vec) vector index, combined by reciprocal rank fusion.
 - **Embeddings:** LM Studio (OpenAI-compatible server, default `http://localhost:1234/v1`). Nothing leaves your machine during import.
-- **Chat:** an MCP server for Claude Code / Claude Desktop, plus `kb ask` for fully local answers.
+- **Chat:** an MCP server for Claude Code / Claude Desktop, plus `kb chat` / `kb ask` for fully local answers.
 
 ## Setup
 
@@ -24,15 +24,19 @@ lms load text-embedding-nomic-embed-text-v1.5
 
 ```sh
 uv run kb import ~/OneNote/Computer      # a notebook folder, a .one file, or a .onepkg
+uv run kb import-all ~/OneNote            # every notebook export in a folder, dates stripped from names
+uv run kb remove "Old Notebook"                # delete a notebook from the KB
 uv run kb stats
 uv run kb search "router firmware update"
 uv run kb show 398                             # full page text by id
 uv run kb save 398 412 -o ~/Desktop/notes     # save pages as Markdown (folder, or a .md path for one page)
 uv run kb ask "Which local model was best for transcripts?"   # one-off answer; needs a chat model loaded in LM Studio
 uv run kb chat                                 # interactive chat with your notes (LM Studio chat model)
+uv run kb models                               # chat models on the LM Studio server (● = loaded)
+uv run kb config                               # show saved settings; kb config set/unset KEY VALUE
 ```
 
-`kb chat` has a full line editor: ←/→, Backspace, Delete, Home/End, and ↑/↓ to recall earlier questions (saved in `data/chat_history`). It retrieves notes for every question, keeps the last few exchanges so follow-up questions work, and streams the answer. Inside the chat, `/help` lists the commands, `/sources` lists the pages used for the last answer, `/show N` prints a page, `/save N [path]` saves it as Markdown, `/savechat [folder or file.md]` saves the whole session (questions, answers and their sources; default `./Chat YYYY-MM-DD HHMM.md`), `/think on|off` toggles thinking, `/clear` starts over, and `/quit` exits. Options: `--notebook NAME`, `-n` (pages per question), `--history` (exchanges kept), `--no-think`. Pick the model with `KB_CHAT_MODEL`, e.g. `KB_CHAT_MODEL=qwen/qwen3-14b uv run kb chat`.
+`kb chat` has a full line editor: ←/→, Backspace, Delete, Home/End, and ↑/↓ to recall earlier questions (saved in `data/chat_history`). It retrieves notes for every question, keeps the last few exchanges so follow-up questions work, and streams the answer. Inside the chat, `/help` lists the commands, `/sources` lists the pages used for the last answer, `/show N` prints a page, `/save N [path]` saves it as Markdown, `/savechat [folder or file.md]` saves the whole session (questions, answers and their sources; default `./Chat YYYY-MM-DD HHMM.md`), `/think on|off` toggles thinking, `/model` lists the server's models and `/model N` switches (loading it if needed), `/url` changes the LM Studio server, `/clear` starts over, and `/quit` exits. Options: `--notebook NAME`, `-n` (matching chunks per question, default 12; up to 4 from one page, sent together in page order), `--history` (exchanges kept), `--no-think`, `--model NAME`, `--url SERVER`. `/think`, `/model` and `/url` are saved, so the next chat starts the same way; the command-line options apply to one run only.
 
 **Thinking:** reasoning models (Qwen3, gemma-4 thinking, etc.) think before answering, which is often much slower. `--no-think` (on `kb chat` and `kb ask`) or `KB_THINKING=false` skips the thinking step. It sends `reasoning_effort="none"`, and falls back to Qwen's `/no_think` switch if the server rejects that.
 
@@ -46,6 +50,21 @@ uv run kb chat                                 # interactive chat with your note
 - **Removing a notebook:** `kb remove "Computer 20261112"` deletes its pages, chunks and embeddings (it asks first; `-y` skips the question). Your OneNote files are never touched.
 - **No embedding model:** if LM Studio isn't running or has no embedding model loaded, import still works with keyword search only. Run `kb embed` later to add the embeddings.
 - **Changing embedding model:** set `KB_EMBEDDING_MODEL`, then run `kb reset-embeddings && kb embed`.
+
+### Saved settings and LM Studio on another PC
+
+Choices made in the chat, or with `kb config set`, are saved per machine in `~/.config/knowledgebase/config.json` (`%APPDATA%\knowledgebase\config.json` on Windows; `KB_CONFIG` overrides the path). They take priority over `KB_*` variables and `.env`.
+
+```sh
+uv run kb config set url 192.168.1.20          # chat and embeddings via LM Studio on another PC (port 1234 assumed)
+uv run kb config set model qwen/qwen3-14b      # chat model; see `kb models`
+uv run kb config set thinking off
+uv run kb config set embedding_url localhost   # optional: keep embeddings on this machine
+uv run kb config unset url                     # back to the default (localhost)
+uv run kb chat --url 192.168.1.20 -m qwen/qwen3-8b   # one-off, not saved
+```
+
+On the other PC, turn on *Serve on Local Network* in LM Studio's Developer tab (and allow port 1234 through its firewall). Choosing a model that isn't loaded loads it on that server. Search needs the embedding model (`text-embedding-nomic-embed-text-v1.5`) wherever `embedding_url` points: vectors from a different model don't match the stored ones. Without it, search falls back to keywords.
 
 ### Where to get the files
 
@@ -79,16 +98,18 @@ Then ask things like *"Search my notes: how did I set up the backup drive?"*. Cl
 
 ## Configuration
 
-Set these as environment variables or in a `.env` file:
+Set these as environment variables or in a `.env` file. Values saved with `kb config` / in the chat (key names in brackets) take priority:
 
 | Variable | Default |
 |---|---|
 | `KB_DB_PATH` | `data/kb.sqlite` (`~` is expanded; relative paths are relative to the project) |
-| `KB_LMSTUDIO_URL` | `http://localhost:1234/v1` |
+| `KB_LMSTUDIO_URL` | `http://localhost:1234/v1` (`url` in `kb config`; `192.168.1.20` or `pc.local:1234` also work) |
+| `KB_EMBEDDING_URL` | same as the LM Studio URL (`embedding_url`) |
 | `KB_EMBEDDING_MODEL` | `text-embedding-nomic-embed-text-v1.5` |
-| `KB_CHAT_MODEL` | first loaded non-embedding model |
+| `KB_CHAT_MODEL` | first loaded non-embedding model (`model`) |
 | `KB_STRIP_DATE` | `false` (set `true` to always strip trailing dates from notebook folder names) |
-| `KB_THINKING` | `true` (set `false` to skip reasoning by default) |
+| `KB_THINKING` | `true` (`thinking`; set `false` to skip reasoning by default) |
+| `KB_CONFIG` | `~/.config/knowledgebase/config.json` (the saved-settings file) |
 | `KB_CHUNK_CHARS` / `KB_CHUNK_OVERLAP` | `2000` / `200` |
 
 ## Tests

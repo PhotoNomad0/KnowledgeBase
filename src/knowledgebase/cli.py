@@ -13,11 +13,10 @@ from .store import Store
 app = typer.Typer(help="Searchable knowledge base built from OneNote files.", no_args_is_help=True)
 console = Console()
 
-ASK_PROMPT = """You answer questions using the user's personal OneNote notes.
-Use only the notes below. If they don't contain the answer, say so.
-Cite the pages you used by their [page_id N] tag.
-
-{context}"""
+CHUNKS_PER_PAGE = 4  # chat/ask: at most this many matching chunks from one page
+ChunksOpt = Annotated[
+    int, typer.Option("--limit", "-n", help="Matching chunks (~2000 chars each) retrieved per question")
+]
 
 
 def _line_reader(prompt_markup: str, history_file: Path):
@@ -42,20 +41,83 @@ def _line_reader(prompt_markup: str, history_file: Path):
     return lambda: session.prompt(prompt)
 
 
+def _confirm(question: str) -> bool:
+    """Ask yes/no. In a terminal this takes a single y/n keypress via prompt_toolkit, which sets the
+    terminal mode itself, so it works even if a previous program left Return not sending a newline
+    (plain input() then waits forever). Piped input falls back to typer.confirm."""
+    import sys
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return typer.confirm(question)
+    from prompt_toolkit.shortcuts import confirm
+
+    try:
+        return confirm(question, suffix=" [y/n] ")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
 def _store() -> Store:
     return Store(settings.db_path)
 
 
-def _query_vec(store: Store, query: str) -> list[float] | None:
+def _query_vec(store: Store, query: str, cfg=None) -> list[float] | None:
     if store.dim is None:
         return None
     from .embeddings import LMStudio
 
     try:
-        return LMStudio(settings).embed_query(query)
+        return LMStudio(cfg or settings).embed_query(query)
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]LM Studio unavailable ({e}); keyword search only[/]")
         return None
+
+
+UrlOpt = Annotated[
+    str | None,
+    typer.Option("--url", help="LM Studio server for this run, e.g. 192.168.1.20 or http://pc.local:1234/v1"),
+]
+ModelOpt = Annotated[str | None, typer.Option("--model", "-m", help="Chat model for this run (see `kb models`)")]
+ThinkOpt = Annotated[
+    bool | None, typer.Option("--think/--no-think", help="Let reasoning models think first (default: saved setting)")
+]
+
+
+def _run_cfg(url: str | None = None, model: str | None = None):
+    """Settings for this run, with --url / --model applied (not saved)."""
+    changes = {}
+    if url:
+        changes["lmstudio_url"] = url
+    if model:
+        changes["chat_model"] = model
+    return settings.with_changes(**changes) if changes else settings
+
+
+def _prepare_model(lm) -> str:
+    """The chat model to use, loading it on the server first if it isn't loaded.
+
+    Pins the choice in ``lm.cfg`` so it doesn't change if other models get loaded later.
+    """
+    model = lm.chat_model()
+    try:
+        loaded = {m.key for m in lm.list_models() if m.loaded}
+    except Exception:  # noqa: BLE001 - listing is best effort
+        loaded = {model}
+    if model not in loaded:
+        with console.status(f"Loading {model} on {lm.cfg.lmstudio_url}…"):
+            lm.load_model(model)
+    lm.cfg = lm.cfg.with_changes(chat_model=model)
+    return model
+
+
+def _print_models(models, current: str = "") -> None:
+    t = Table("#", "model", "type", "size", "loaded", box=None, padding=(0, 2, 0, 1))
+    for i, m in enumerate(models, 1):
+        size = f"{m.size_bytes / 1e9:.1f} GB" if m.size_bytes else m.params
+        mark = "[bold green]●[/]" if m.loaded else ""
+        name = f"[bold cyan]{m.key}[/] [dim](current)[/]" if m.key == current else m.key
+        t.add_row(str(i), name, m.type, size, mark)
+    console.print(t)
 
 
 @app.command("import")
@@ -175,7 +237,7 @@ def remove(
     if notebook not in names:
         known = ", ".join(sorted(names)) or "none"
         raise typer.BadParameter(f"no notebook named {notebook!r} (have: {known})", param_hint="NOTEBOOK")
-    if not yes and not typer.confirm(f"Remove notebook {notebook!r} ({names[notebook]} pages)?"):
+    if not yes and not _confirm(f"Remove notebook {notebook!r} ({names[notebook]} pages)?"):
         raise typer.Abort()
     n = store.delete_notebook(notebook)
     console.print(f"Removed {n} pages from {notebook!r}. The OneNote files themselves are untouched.")
@@ -250,36 +312,35 @@ def save(
 @app.command()
 def ask(
     question: str,
-    limit: Annotated[int, typer.Option("--limit", "-n")] = 6,
-    think: Annotated[
-        bool | None, typer.Option("--think/--no-think", help="Let reasoning models think first (default: KB_THINKING)")
-    ] = None,
+    limit: ChunksOpt = 12,
+    think: ThinkOpt = None,
+    url: UrlOpt = None,
+    model: ModelOpt = None,
 ):
     """Answer a question from your notes with the LM Studio chat model."""
     from .embeddings import LMStudio
 
+    cfg = _run_cfg(url, model)
     store = _store()
-    hits = store.search(question, _query_vec(store, question), limit=limit)
-    if not hits:
+    from .chat import build_messages, notes_from_hits
+
+    chunks = store.search(question, _query_vec(store, question, cfg), limit=limit, per_page=CHUNKS_PER_PAGE)
+    if not chunks:
         console.print("Nothing relevant found in the notes.")
         return
-    context = "\n\n".join(f"[page_id {h.page_id}] {h.path}\n{h.text}" for h in hits)
+    hits, notes = notes_from_hits(chunks)
+    lm = LMStudio(cfg)
+    try:
+        model_name = _prepare_model(lm)
+    except Exception as e:  # noqa: BLE001
+        raise typer.Exit(f"LM Studio chat unavailable: {e}") from None
+    messages, n_kept = build_messages(question, notes, [], lm.context_length(model_name))
+    hits = hits[:n_kept]
     with console.status("Thinking"):
-        answer = LMStudio(settings).chat(
-            [
-                {"role": "system", "content": ASK_PROMPT.format(context=context)},
-                {"role": "user", "content": question},
-            ],
-            thinking=settings.thinking if think is None else think,
-        )
+        answer = lm.chat(messages, thinking=cfg.thinking if think is None else think)
     console.print(answer, markup=False, highlight=False)
     console.print("\n[dim]Sources: " + "; ".join(f"[{h.page_id}] {h.path}" for h in hits) + "[/]")
 
-
-CHAT_SYSTEM = """You are a helpful assistant answering questions from the user's personal OneNote notes.
-Each user message comes with notes retrieved for it. Use them, and the earlier conversation, to answer.
-If the notes don't contain the answer, say so instead of guessing.
-Cite the pages you used by their [page_id N] tag."""
 
 CHAT_COMMANDS = [
     ("/help", "list these commands"),
@@ -287,7 +348,9 @@ CHAT_COMMANDS = [
     ("/show N", "print page N"),
     ("/save N [path]", "save page N as Markdown (folder or file.md; default: current folder)"),
     ("/savechat [path]", "save this whole session as Markdown (also /export)"),
-    ("/think [on|off]", "turn the model's thinking on or off (no argument toggles)"),
+    ("/think [on|off]", "turn the model's thinking on or off (no argument toggles; saved)"),
+    ("/model [N|name]", "list the server's chat models, or switch to one (loads it if needed; saved)"),
+    ("/url [server]", "show the LM Studio server, or switch to another PC, e.g. /url 192.168.1.20 (saved)"),
     ("/clear", "forget the conversation so far (the saved session keeps it)"),
     ("/quit", "leave the chat (also /exit, /q, Ctrl-D)"),
 ]
@@ -304,30 +367,40 @@ def _print_chat_help() -> None:
 
 @app.command()
 def chat(
-    limit: Annotated[int, typer.Option("--limit", "-n", help="Pages retrieved per question")] = 6,
+    limit: ChunksOpt = 12,
     notebook: Annotated[str | None, typer.Option("--notebook")] = None,
     history: Annotated[int, typer.Option(help="Previous exchanges kept in context")] = 4,
-    think: Annotated[
-        bool | None, typer.Option("--think/--no-think", help="Let reasoning models think first (default: KB_THINKING)")
-    ] = None,
+    think: ThinkOpt = None,
+    url: UrlOpt = None,
+    model: ModelOpt = None,
 ):
-    """Interactive chat with your notes, using the LM Studio chat model."""
+    """Interactive chat with your notes, using the LM Studio chat model.
+
+    /think, /model and /url choices are saved to the config file (`kb config`); --think, --model and
+    --url apply to this run only.
+    """
+    from .config import save_user_config
     from .embeddings import LMStudio
 
     store = _store()
-    lm = LMStudio(settings)
+    cfg = _run_cfg(url, model)
+    lm = LMStudio(cfg)
     try:
-        model = lm.chat_model()
+        model = _prepare_model(lm)
     except Exception as e:  # noqa: BLE001
-        raise typer.Exit(f"LM Studio chat unavailable: {e}") from None
-    thinking = settings.thinking if think is None else think
+        raise typer.Exit(f"LM Studio chat unavailable at {cfg.lmstudio_url}: {e}") from None
+    thinking = cfg.thinking if think is None else think
+    server = "" if "localhost" in cfg.lmstudio_url or "127.0.0.1" in cfg.lmstudio_url else f" on {cfg.lmstudio_url}"
     console.print(
-        f"[bold]Chatting with your notes[/] using [cyan]{model}[/] (thinking {'on' if thinking else 'off'}). "
+        f"[bold]Chatting with your notes[/] using [cyan]{model}[/]{server} (thinking {'on' if thinking else 'off'}). "
         "Type /help for commands.\n"
     )
 
+    from .chat import build_messages, notes_from_hits, retrieval_query
+
+    context_tokens = lm.context_length(model)
     read_line = _line_reader("[bold green]you>[/] ", settings.db_path.parent / "chat_history")
-    turns: list[tuple[str, str]] = []  # (user message with retrieved notes, answer)
+    turns: list[tuple[str, str]] = []  # (question, answer) sent back as history
     session: list[tuple[str, str, list]] = []  # (question, answer, hits) for /savechat; survives /clear
     from datetime import datetime
 
@@ -388,7 +461,61 @@ def chat(
         if question.startswith("/think"):
             arg = question.removeprefix("/think").strip().lower()
             thinking = {"on": True, "off": False}.get(arg, not thinking)
-            console.print(f"[dim]Thinking {'on' if thinking else 'off'}.[/]")
+            save_user_config(thinking=thinking)
+            console.print(f"[dim]Thinking {'on' if thinking else 'off'} (saved).[/]")
+            continue
+        if question.split()[0] == "/model":
+            arg = question.removeprefix("/model").strip()
+            try:
+                llms = [m for m in lm.list_models() if m.type == "llm"]
+            except Exception as e:  # noqa: BLE001
+                console.print(f"[red]Can't list models on {cfg.lmstudio_url}: {e}[/]")
+                continue
+            if not arg:
+                _print_models(llms, model)
+                console.print("[dim]/model N or /model NAME to switch.[/]")
+                continue
+            pick = llms[int(arg) - 1].key if arg.isdigit() and 0 < int(arg) <= len(llms) else arg
+            if pick not in {m.key for m in llms}:
+                console.print(f"[red]No chat model {arg!r} on {cfg.lmstudio_url}.[/] Type /model to list them.")
+                continue
+            try:
+                cfg = cfg.with_changes(chat_model=pick)
+                lm = LMStudio(cfg)
+                model = _prepare_model(lm)
+            except Exception as e:  # noqa: BLE001
+                console.print(f"[red]Couldn't load {pick}: {e}[/]")
+                continue
+            save_user_config(chat_model=model)
+            context_tokens = lm.context_length(model)
+            console.print(f"[dim]Now using {model} (saved).[/]")
+            continue
+        if question.split()[0] == "/url":
+            arg = question.removeprefix("/url").strip()
+            if not arg:
+                console.print(f"[dim]LM Studio server: {cfg.lmstudio_url}; embeddings: {cfg.embeddings_url}[/]")
+                continue
+            new = cfg.with_changes(lmstudio_url=arg)
+            new_lm = LMStudio(new)
+            try:
+                keys = {m.key for m in new_lm.list_models() if m.type == "llm"}
+            except Exception as e:  # noqa: BLE001
+                console.print(f"[red]{e}[/]")
+                continue
+            if new.chat_model and new.chat_model not in keys:
+                new = new.with_changes(chat_model="")  # that model isn't on the other server
+                new_lm = LMStudio(new)
+            try:
+                model = _prepare_model(new_lm)
+            except Exception as e:  # noqa: BLE001
+                console.print(f"[yellow]Connected to {new.lmstudio_url}, but: {e}[/] Use /model to pick one.")
+                cfg, lm = new, new_lm
+                save_user_config(lmstudio_url=new.lmstudio_url, chat_model=None)
+                continue
+            cfg, lm = new, new_lm
+            context_tokens = lm.context_length(model)
+            save_user_config(lmstudio_url=cfg.lmstudio_url, chat_model=cfg.chat_model or None)
+            console.print(f"[dim]Now using {cfg.lmstudio_url} with {model} (saved).[/]")
             continue
         if question in ("/help", "/?", "/h"):
             _print_chat_help()
@@ -398,17 +525,21 @@ def chat(
             _print_chat_help()
             continue
 
-        # Include the previous question so follow-ups ("what about the other one?") still retrieve well
-        query = f"{prev_question} {question}" if prev_question else question
-        hits = store.search(query, _query_vec(store, query), limit=limit, notebook=notebook)
-        last_hits, prev_question = hits, question
-        notes = "\n\n".join(f"[page_id {h.page_id}] {h.path}\n{h.text}" for h in hits) or "(no matching notes)"
-        user_msg = f"Notes:\n{notes}\n\nQuestion: {question}"
-
-        messages = [{"role": "system", "content": CHAT_SYSTEM}]
-        for u, a in turns[-history:] if history > 0 else []:
-            messages += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
-        messages.append({"role": "user", "content": user_msg})
+        # Follow-ups ("what about the other one?") also search with the previous question
+        query = retrieval_query(question, prev_question)
+        chunks = store.search(
+            query, _query_vec(store, query, cfg), limit=limit, notebook=notebook, per_page=CHUNKS_PER_PAGE
+        )
+        prev_question = question
+        hits, notes = notes_from_hits(chunks)
+        messages, n_kept = build_messages(question, notes, turns, context_tokens, max_history=history)
+        hits = hits[:n_kept]
+        last_hits = hits
+        if n_kept < len(notes):
+            console.print(
+                f"[dim](using {n_kept} of {len(notes)} pages to fit the model's {context_tokens}-token context; "
+                "load it with a larger context in LM Studio for more)[/]"
+            )
 
         answer: list[str] = []
         status = console.status("thinking…" if thinking else "…")
@@ -429,8 +560,91 @@ def chat(
         finally:
             status.stop()
         console.print("\n")
-        turns.append((user_msg, "".join(answer)))
+        turns.append((question, "".join(answer)))
         session.append((question, "".join(answer), hits))
+
+
+@app.command()
+def models(
+    url: UrlOpt = None,
+    all_types: Annotated[bool, typer.Option("--all", help="Include embedding models")] = False,
+):
+    """List the models on the LM Studio server (● = loaded). Pick one with `kb config set model NAME`."""
+    from .embeddings import LMStudio
+
+    cfg = _run_cfg(url)
+    lm = LMStudio(cfg)
+    try:
+        ms = lm.list_models()
+    except Exception as e:  # noqa: BLE001
+        raise typer.Exit(str(e)) from None
+    if not all_types:
+        ms = [m for m in ms if m.type == "llm"]
+    console.print(f"[dim]{cfg.lmstudio_url}[/]")
+    _print_models(ms, cfg.chat_model)
+    if not cfg.chat_model:
+        console.print("[dim]No model chosen: chat uses the first loaded one.[/]")
+
+
+config_app = typer.Typer(help="Show or change saved settings (per machine).", invoke_without_command=True)
+app.add_typer(config_app, name="config")
+
+
+@config_app.callback()
+def config_show(ctx: typer.Context):
+    """Show the effective settings and where the config file is."""
+    if ctx.invoked_subcommand:
+        return
+    from .config import CONFIG_KEYS, config_path, load_user_config
+
+    saved = load_user_config()
+    t = Table("key", "value", "from", box=None, padding=(0, 2, 0, 1))
+    for alias, field in CONFIG_KEYS.items():
+        value = getattr(settings, field)
+        shown = "(same as url)" if field == "embedding_url" and not value else str(value) or "(first loaded)"
+        if field == "lmstudio_api_key" and value != "lm-studio":
+            shown = value[:4] + "…"
+        t.add_row(alias, shown, "config file" if field in saved else "")
+    console.print(t)
+    console.print(f"[dim]Config file: {config_path()}[/]\n[dim]DB: {settings.db_path}[/]")
+
+
+def _config_field(key: str) -> str:
+    from .config import CONFIG_KEYS
+
+    field = CONFIG_KEYS.get(key) or (key if key in CONFIG_KEYS.values() else None)
+    if not field:
+        raise typer.BadParameter(f"unknown key {key!r}; one of: {', '.join(CONFIG_KEYS)}", param_hint="KEY")
+    return field
+
+
+@config_app.command("set")
+def config_set(
+    key: Annotated[str, typer.Argument(help="url, embedding_url, model, embedding_model, thinking, api_key")],
+    value: str,
+):
+    """Save a setting, e.g. `kb config set url 192.168.1.20` or `kb config set model qwen/qwen3-14b`."""
+    from .config import normalize_url, save_user_config
+
+    field = _config_field(key)
+    val: object = value
+    if field == "thinking":
+        if value.lower() not in ("on", "off", "true", "false", "yes", "no", "1", "0"):
+            raise typer.BadParameter("use on or off", param_hint="VALUE")
+        val = value.lower() in ("on", "true", "yes", "1")
+    elif field in ("lmstudio_url", "embedding_url"):
+        val = normalize_url(value)
+    path = save_user_config(**{field: val})
+    console.print(f"{key} = {val}  [dim](saved to {path})[/]")
+
+
+@config_app.command("unset")
+def config_unset(key: str):
+    """Remove a saved setting, going back to KB_* / .env / the default."""
+    from .config import save_user_config
+
+    save_user_config(**{_config_field(key): None})
+    console.print(f"{key} reset")
 
 
 @app.command()

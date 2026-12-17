@@ -1,22 +1,102 @@
 """Embeddings and chat through LM Studio's OpenAI-compatible server."""
 
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 
-from openai import BadRequestError, OpenAI
+import json
+import urllib.error
+import urllib.request
+from openai import BadRequestError, OpenAI, Timeout
 
 from .config import Settings, settings as default_settings
 
 
+@dataclass
+class ModelInfo:
+    key: str
+    type: str  # "llm" or "embedding"
+    loaded: bool
+    size_bytes: int = 0
+    params: str = ""
+    context_length: int | None = None  # of the loaded instance, if loaded
+
+
 class LMStudio:
+    """Talks to LM Studio. Chat and embeddings may live on different servers (other PCs)."""
+
     def __init__(self, cfg: Settings = default_settings):
         self.cfg = cfg
-        self.client = OpenAI(base_url=cfg.lmstudio_url, api_key=cfg.lmstudio_api_key, timeout=120)
+        # short connect timeout: the server may be another PC that is switched off
+        timeout = Timeout(120, connect=5)
+        self.client = OpenAI(base_url=cfg.lmstudio_url, api_key=cfg.lmstudio_api_key, timeout=timeout, max_retries=1)
+        self.embed_client = (
+            self.client
+            if cfg.embeddings_url == cfg.lmstudio_url
+            else OpenAI(base_url=cfg.embeddings_url, api_key=cfg.lmstudio_api_key, timeout=timeout, max_retries=1)
+        )
+
+    # --- model management (LM Studio REST API, /api/v1 next to the OpenAI-compatible /v1) ---
+
+    def _rest(self, method: str, path: str, **kw) -> dict:
+        root = self.cfg.lmstudio_url.rstrip("/").removesuffix("/v1")
+        body = json.dumps(kw["json"]).encode() if "json" in kw else None
+        req = urllib.request.Request(
+            f"{root}/api/v1/{path}",
+            data=body,
+            method=method,
+            headers={"Authorization": f"Bearer {self.cfg.lmstudio_api_key}", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=kw.get("timeout", 10)) as r:  # noqa: S310 - user-configured URL
+                return json.loads(r.read())
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError) as e:
+            reason = getattr(e, "reason", e)
+            raise ConnectionError(f"can't reach LM Studio at {root} ({reason})") from None
+
+    def list_models(self) -> list[ModelInfo]:
+        """All models on the server (downloaded or loaded). Older servers only report loaded ones."""
+        try:
+            models = [
+                ModelInfo(
+                    key=m["key"],
+                    type=m.get("type", "llm"),
+                    loaded=bool(m.get("loaded_instances")),
+                    size_bytes=m.get("size_bytes") or 0,
+                    params=m.get("params_string") or "",
+                    context_length=(m.get("loaded_instances") or [{}])[0].get("config", {}).get("context_length"),
+                )
+                for m in self._rest("GET", "models")["models"]
+            ]
+        except (urllib.error.HTTPError, KeyError, ValueError):  # older server without /api/v1: loaded models only
+            models = [
+                ModelInfo(m.id, "embedding" if "embed" in m.id.lower() else "llm", True)
+                for m in self.client.models.list().data
+            ]
+        return sorted(models, key=lambda m: m.key.lower())  # stable numbering for `/model N`
+
+    def context_length(self, key: str, default: int = 4096) -> int:
+        """Context window of the loaded model (LM Studio truncates prompts that don't fit)."""
+        try:
+            for m in self.list_models():
+                if m.key == key and m.context_length:
+                    return m.context_length
+        except Exception:  # noqa: BLE001 - unknown: assume a small window
+            pass
+        return default
+
+    def load_model(self, key: str) -> None:
+        """Load a model on the server (no-op if it is loaded already)."""
+        if any(m.key == key and m.loaded for m in self.list_models()):
+            return
+        self._rest("POST", "models/load", json={"model": key}, timeout=600)
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         out: list[list[float]] = []
         b = self.cfg.embed_batch
         for i in range(0, len(texts), b):
-            resp = self.client.embeddings.create(model=self.cfg.embedding_model, input=list(texts[i : i + b]))
+            resp = self.embed_client.embeddings.create(model=self.cfg.embedding_model, input=list(texts[i : i + b]))
             out.extend(d.embedding for d in sorted(resp.data, key=lambda d: d.index))
         return out
 
@@ -35,7 +115,9 @@ class LMStudio:
         for m in self.client.models.list().data:
             if "embed" not in m.id.lower():
                 return m.id
-        raise RuntimeError("No chat model loaded in LM Studio (set KB_CHAT_MODEL or load one)")
+        raise RuntimeError(
+            f"No chat model loaded in LM Studio at {self.cfg.lmstudio_url} (load one, or pick one with `kb models`)"
+        )
 
     def _create(self, messages: list[dict], thinking: bool, **kw):
         """Chat completion; thinking=False asks reasoning models to skip their reasoning step."""

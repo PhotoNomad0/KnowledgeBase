@@ -50,6 +50,7 @@ class Hit:
     section: str
     modified: str
     text: str
+    ord: int = 0  # position of the chunk within its page
 
     @property
     def path(self) -> str:
@@ -222,9 +223,15 @@ class Store:
         return [(r[0], 1 - r[1]) for r in rows]
 
     def search(
-        self, query: str, vec: list[float] | None = None, limit: int = 8, notebook: str | None = None
+        self,
+        query: str,
+        vec: list[float] | None = None,
+        limit: int = 8,
+        notebook: str | None = None,
+        per_page: int = 1,
     ) -> list[Hit]:
-        """Hybrid search (reciprocal rank fusion), best chunk per page."""
+        """Hybrid search (reciprocal rank fusion). Returns up to ``limit`` chunks, best first, with at
+        most ``per_page`` chunks from any one page (1 = best chunk per page)."""
         pool = max(limit * 5, 30)
         scores: dict[int, float] = {}
         for ranked in (self.search_keyword(query, pool), self.search_vector(vec, pool) if vec else []):
@@ -237,22 +244,22 @@ class Store:
         rows = {
             r["cid"]: r
             for r in self.db.execute(
-                f"""SELECT c.id AS cid, c.text, p.id AS pid, p.title, p.notebook, p.section_group, p.section,
+                f"""SELECT c.id AS cid, c.text, c.ord, p.id AS pid, p.title, p.notebook, p.section_group, p.section,
                            p.modified FROM chunks c JOIN pages p ON p.id = c.page_id WHERE c.id IN ({marks})""",
                 ids,
             )
         }
         hits: list[Hit] = []
-        seen_pages: set[int] = set()
+        per: dict[int, int] = {}
         for cid in ids:
             r = rows.get(cid)
-            if r is None or r["pid"] in seen_pages:
+            if r is None or per.get(r["pid"], 0) >= per_page:
                 continue
             if notebook and r["notebook"].lower() != notebook.lower():
                 continue
-            seen_pages.add(r["pid"])
+            per[r["pid"]] = per.get(r["pid"], 0) + 1
             hits.append(Hit(cid, r["pid"], scores[cid], r["title"], r["notebook"], r["section_group"],
-                            r["section"], r["modified"] or "", r["text"]))
+                            r["section"], r["modified"] or "", r["text"], r["ord"]))
             if len(hits) >= limit:
                 break
         return hits
