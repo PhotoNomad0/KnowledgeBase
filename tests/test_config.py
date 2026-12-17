@@ -32,3 +32,12 @@ def test_config_file_saves_and_beats_env(tmp_path, monkeypatch):
     assert load_user_config() == {"lmstudio_url": "http://10.0.0.5:1234/v1"}
     with pytest.raises(KeyError):
         save_user_config(db_path="/x")  # only the listed keys are saved
+
+
+def test_embedding_prefixes():
+    from knowledgebase.embeddings import embedding_prefixes
+
+    assert embedding_prefixes("text-embedding-nomic-embed-text-v1.5") == ("search_query: ", "search_document: ")
+    q, d = embedding_prefixes("text-embedding-qwen3-embedding-0.6b")
+    assert q.startswith("Instruct:") and q.endswith("Query:") and d == ""
+    assert embedding_prefixes("some-other-model") == ("", "")

@@ -69,3 +69,25 @@ def test_search_per_page(tmp_path):
     hits = s.search("watermelon", limit=10, per_page=2)
     assert len(hits) == 2 and {h.page_id for h in hits} == {hits[0].page_id}
     assert all(isinstance(h.ord, int) for h in hits)
+
+
+def test_embedding_model_recorded_and_enforced(tmp_path):
+    import pytest
+
+    from knowledgebase.store import LEGACY_EMBEDDING_MODEL
+
+    s = Store(tmp_path / "kb.sqlite")
+    ids = s.upsert_page(_meta("p1", "T", "x"), ["a", "b"])
+    assert s.embedding_model is None
+    s.add_embeddings(ids[:1], [[1.0, 0.0]], "model-a")
+    assert s.embedding_model == "model-a"
+    with pytest.raises(RuntimeError, match="reset-embeddings"):
+        s.add_embeddings(ids[1:], [[0.0, 1.0]], "model-b")  # same size, different model
+    s.reset_embeddings()
+    assert s.embedding_model is None
+    s.add_embeddings(ids, [[1.0, 0.0], [0.0, 1.0]], "model-b")
+    assert s.embedding_model == "model-b"
+
+    # vectors from before the model name was recorded came from the old default
+    s.db.execute("DELETE FROM meta WHERE key='embedding_model'")
+    assert s.embedding_model == LEGACY_EMBEDDING_MODEL

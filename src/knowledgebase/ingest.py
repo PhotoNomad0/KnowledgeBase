@@ -112,13 +112,14 @@ def embed_missing(store: Store, cfg: Settings, progress=None) -> int:
     todo = store.chunks_missing_embeddings()
     if not todo:
         return 0
+    store.check_embedding_model(cfg.embedding_model)
     lm = LMStudio(cfg)
     done = 0
     step = cfg.embed_batch * 4
     for i in range(0, len(todo), step):
         batch = todo[i : i + step]
         vecs = lm.embed_documents([t for _, t in batch])
-        store.add_embeddings([cid for cid, _ in batch], vecs)
+        store.add_embeddings([cid for cid, _ in batch], vecs, cfg.embedding_model)
         done += len(batch)
         if progress:
             progress(f"embedded {done}/{len(todo)} chunks")

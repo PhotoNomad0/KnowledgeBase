@@ -14,10 +14,10 @@ uv sync
 brew install cabextract        # only needed for .onepkg files
 ```
 
-In LM Studio, start the server and load an embedding model. The default is `text-embedding-nomic-embed-text-v1.5`:
+In LM Studio, start the server and load an embedding model. The default is Qwen3-Embedding-0.6B (`text-embedding-qwen3-embedding-0.6b`; download it from LM Studio's Discover tab by searching "qwen3-embedding"):
 
 ```sh
-lms load text-embedding-nomic-embed-text-v1.5
+lms load text-embedding-qwen3-embedding-0.6b
 ```
 
 ## Usage
@@ -49,7 +49,7 @@ uv run kb config                               # show saved settings; kb config 
 - **A whole folder of exports:** `kb import-all ~/OneNote` imports every notebook folder (and `.onepkg`) inside it, with dates stripped: `Computer 20261112` updates `Computer`, `Recipes 20260831` becomes `Recipes`, and so on. If the folder holds several exports of one notebook, only the newest (by the date in its name) is imported. `--dry-run` shows the plan; `--keep-date` keeps the folder names as they are.
 - **Removing a notebook:** `kb remove "Computer 20261112"` deletes its pages, chunks and embeddings (it asks first; `-y` skips the question). Your OneNote files are never touched.
 - **No embedding model:** if LM Studio isn't running or has no embedding model loaded, import still works with keyword search only. Run `kb embed` later to add the embeddings.
-- **Changing embedding model:** set `KB_EMBEDDING_MODEL`, then run `kb reset-embeddings && kb embed`.
+- **Changing embedding model:** vectors from different models can't be compared, so the KB records which model made them. Set the new one with `kb config set embedding_model NAME`, then run `kb reset-embeddings && kb embed`. Until then, search falls back to keywords and `kb embed` refuses to mix models. Any LM Studio embedding model works; nomic, Qwen3-Embedding and EmbeddingGemma also get the query/document prefixes they were trained with. A KB embedded before this change is assumed to hold `text-embedding-nomic-embed-text-v1.5` vectors (the old default): keep that model with `kb config set embedding_model text-embedding-nomic-embed-text-v1.5`, or re-embed.
 
 ### Saved settings and LM Studio on another PC
 
@@ -64,7 +64,7 @@ uv run kb config unset url                     # back to the default (localhost)
 uv run kb chat --url 192.168.1.20 -m qwen/qwen3-8b   # one-off, not saved
 ```
 
-On the other PC, turn on *Serve on Local Network* in LM Studio's Developer tab (and allow port 1234 through its firewall). Choosing a model that isn't loaded loads it on that server. Search needs the embedding model (`text-embedding-nomic-embed-text-v1.5`) wherever `embedding_url` points: vectors from a different model don't match the stored ones. Without it, search falls back to keywords.
+On the other PC, turn on *Serve on Local Network* in LM Studio's Developer tab (and allow port 1234 through its firewall). Choosing a model that isn't loaded loads it on that server. Search needs the same embedding model (`kb stats` shows which) wherever `embedding_url` points: vectors from a different model don't match the stored ones. Without it, search falls back to keywords.
 
 ### Where to get the files
 
@@ -105,7 +105,7 @@ Set these as environment variables or in a `.env` file. Values saved with `kb co
 | `KB_DB_PATH` | `data/kb.sqlite` (`~` is expanded; relative paths are relative to the project) |
 | `KB_LMSTUDIO_URL` | `http://localhost:1234/v1` (`url` in `kb config`; `192.168.1.20` or `pc.local:1234` also work) |
 | `KB_EMBEDDING_URL` | same as the LM Studio URL (`embedding_url`) |
-| `KB_EMBEDDING_MODEL` | `text-embedding-nomic-embed-text-v1.5` |
+| `KB_EMBEDDING_MODEL` | `text-embedding-qwen3-embedding-0.6b` |
 | `KB_CHAT_MODEL` | first loaded non-embedding model (`model`) |
 | `KB_STRIP_DATE` | `false` (set `true` to always strip trailing dates from notebook folder names) |
 | `KB_THINKING` | `true` (`thinking`; set `false` to skip reasoning by default) |

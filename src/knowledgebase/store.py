@@ -8,6 +8,9 @@ from pathlib import Path
 
 import sqlite_vec
 
+# DBs embedded before the model name was recorded all used the old default
+LEGACY_EMBEDDING_MODEL = "text-embedding-nomic-embed-text-v1.5"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS pages (
@@ -117,13 +120,32 @@ class Store:
         row = self.db.execute("SELECT value FROM meta WHERE key='dim'").fetchone()
         return int(row[0]) if row else None
 
-    def _ensure_vec(self, dim: int) -> None:
+    @property
+    def embedding_model(self) -> str | None:
+        """The model the stored vectors came from (None when there are none)."""
+        if self.dim is None:
+            return None
+        row = self.db.execute("SELECT value FROM meta WHERE key='embedding_model'").fetchone()
+        return row[0] if row else LEGACY_EMBEDDING_MODEL
+
+    def check_embedding_model(self, model: str) -> None:
+        """Refuse to mix vectors from different models: they aren't comparable."""
+        stored = self.embedding_model
+        if stored is not None and stored != model:
+            raise RuntimeError(
+                f"Stored embeddings come from {stored}, not {model}. "
+                "Run `kb reset-embeddings` then `kb embed` to re-embed with the new model."
+            )
+
+    def _ensure_vec(self, dim: int, model: str | None) -> None:
         cur = self.dim
         if cur is None:
             self.db.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(embedding float[{dim}] distance_metric=cosine)"
             )
             self.db.execute("INSERT INTO meta VALUES ('dim', ?)", (str(dim),))
+            if model:
+                self.db.execute("INSERT OR REPLACE INTO meta VALUES ('embedding_model', ?)", (model,))
         elif cur != dim:
             raise RuntimeError(
                 f"Embedding size changed ({cur} -> {dim}). Run `kb reset-embeddings` after switching models."
@@ -132,13 +154,15 @@ class Store:
     def reset_embeddings(self) -> None:
         with self.db:
             self.db.execute("DROP TABLE IF EXISTS vec_chunks")
-            self.db.execute("DELETE FROM meta WHERE key='dim'")
+            self.db.execute("DELETE FROM meta WHERE key IN ('dim', 'embedding_model')")
             self.db.execute("UPDATE chunks SET embedded = 0")
 
-    def add_embeddings(self, chunk_ids: list[int], vectors: list[list[float]]) -> None:
+    def add_embeddings(self, chunk_ids: list[int], vectors: list[list[float]], model: str | None = None) -> None:
         if not chunk_ids:
             return
-        self._ensure_vec(len(vectors[0]))
+        if model:
+            self.check_embedding_model(model)
+        self._ensure_vec(len(vectors[0]), model)
         with self.db:
             for cid, vec in zip(chunk_ids, vectors, strict=True):
                 self.db.execute("DELETE FROM vec_chunks WHERE rowid = ?", (cid,))
@@ -291,4 +315,5 @@ class Store:
             "chunks": one("SELECT COUNT(*) FROM chunks"),
             "embedded": one("SELECT COUNT(*) FROM chunks WHERE embedded = 1"),
             "dim": self.dim,
+            "embedding_model": self.embedding_model,
         }

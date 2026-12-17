@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     lmstudio_url: str = "http://localhost:1234/v1"  # LM Studio server; may be another PC on the network
     embedding_url: str = ""  # server for embeddings; empty = same as lmstudio_url
     lmstudio_api_key: str = "lm-studio"
-    embedding_model: str = "text-embedding-nomic-embed-text-v1.5"
+    embedding_model: str = "text-embedding-qwen3-embedding-0.6b"
     chat_model: str = ""  # empty = first loaded non-embedding model
     strip_date: bool = False  # strip a trailing date from notebook folder names on import
     thinking: bool = True  # let reasoning models think before answering (slower)

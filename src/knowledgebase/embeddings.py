@@ -21,6 +21,21 @@ class ModelInfo:
     context_length: int | None = None  # of the loaded instance, if loaded
 
 
+QWEN3_QUERY = "Instruct: Given a question, retrieve personal notes that answer it\nQuery:"
+
+
+def embedding_prefixes(model: str) -> tuple[str, str]:
+    """(query prefix, document prefix) the model was trained with; retrieval is worse without them."""
+    m = model.lower()
+    if "nomic" in m:
+        return "search_query: ", "search_document: "
+    if "qwen3" in m and "embed" in m:  # instruction on queries only
+        return QWEN3_QUERY, ""
+    if "embeddinggemma" in m:
+        return "task: search result | query: ", "title: none | text: "
+    return "", ""
+
+
 class LMStudio:
     """Talks to LM Studio. Chat and embeddings may live on different servers (other PCs)."""
 
@@ -101,12 +116,10 @@ class LMStudio:
         return out
 
     def embed_query(self, text: str) -> list[float]:
-        # nomic-style models expect task prefixes; harmless for others
-        prefix = "search_query: " if "nomic" in self.cfg.embedding_model else ""
-        return self.embed([prefix + text])[0]
+        return self.embed([embedding_prefixes(self.cfg.embedding_model)[0] + text])[0]
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        prefix = "search_document: " if "nomic" in self.cfg.embedding_model else ""
+        prefix = embedding_prefixes(self.cfg.embedding_model)[1]
         return self.embed([prefix + t for t in texts])
 
     def chat_model(self) -> str:

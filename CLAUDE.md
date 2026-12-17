@@ -25,7 +25,7 @@ uv run kb models / kb config [set|unset KEY VALUE]   # server's models; saved pe
 uv run kb serve-mcp                       # MCP server on stdio
 ```
 
-- **LM Studio:** load the embedding model with `~/.cache/lm-studio/bin/lms load text-embedding-nomic-embed-text-v1.5`.
+- **LM Studio:** load the embedding model with `~/.cache/lm-studio/bin/lms load text-embedding-qwen3-embedding-0.6b` (the default since it replaced nomic v1.5).
 - **Shell warning:** the shell has `VIRTUAL_ENV=venv` set, so uv prints a mismatch warning on every command. uv still uses `.venv`, and the stray `venv/` dir is unused.
 - **Settings:** `config.py`, in priority order: CLI options (`Settings.with_changes`, never saved) > per-machine JSON config file (`config_path()`, `~/.config/knowledgebase/config.json` or `$KB_CONFIG`; written by `kb config set` and the chat's `/think` `/model` `/url`; only `CONFIG_KEYS` fields) > `KB_*` env vars > `.env` > defaults. The file beats env on purpose so chat choices stick. `tests/conftest.py` points `KB_CONFIG` at a missing file so tests ignore the developer's saved settings. URLs go through `normalize_url` (`host` → `http://host:1234/v1`). `KB_DB_PATH` is expanded for `~`, and relative paths resolve against the project root. The DB defaults to `data/kb.sqlite`, which is gitignored and can be rebuilt by re-importing.
 
@@ -46,7 +46,7 @@ Pipeline (`ingest.import_path`): `onenote.extract.iter_one_files` → `onenote.p
 ### Storage (`store.py`)
 
 - **Tables.** `pages`, `chunks`, FTS5 table `chunks_fts` (rowid = chunk id), and the sqlite-vec table `vec_chunks` (rowid = chunk id, cosine).
-- **Lazy vector table.** `vec_chunks` is created on the first embedding, sized from the vector, and its dimension is recorded in `meta`. A dimension change raises an error; the fix is `kb reset-embeddings`.
+- **Lazy vector table.** `vec_chunks` is created on the first embedding, sized from the vector, and its dimension and model name (`Store.embedding_model`) are recorded in `meta`. Vectors from different models aren't comparable, even at the same dimension: `add_embeddings`/`embed_missing` raise on a model or size mismatch, and `_query_vec` (CLI) / `_query_vector` (MCP) fall back to keyword search. The fix is `kb reset-embeddings`. DBs embedded before the name was recorded report `LEGACY_EMBEDDING_MODEL` (nomic v1.5).
 - **Manual index cleanup.** FTS and vec rows are deleted manually whenever chunks are replaced or pages removed. They are not foreign keys, so keep `_delete_chunk_index` in sync with any new delete path.
 - **Hybrid search.** `search()` fuses keyword (bm25, stopword-filtered OR query) and vector rankings with reciprocal rank fusion and returns the best chunk per page. It degrades to keyword-only when there are no embeddings or LM Studio is down; the CLI and MCP both do this.
 
@@ -62,4 +62,4 @@ Page text format (produced by `parse.py`, consumed by `markdown.py`): two spaces
 
 `embeddings.LMStudio` can use another PC's LM Studio: `lmstudio_url` for chat, optional `embedding_url` for embeddings (separate client). Model listing and loading use LM Studio's REST API (`/api/v1/models`, `/api/v1/models/load`, via urllib since `httpx` isn't installed). It falls back to the OpenAI `/v1/models` (loaded only) when the server returns an HTTP error, but raises `ConnectionError` fast when the host is unreachable (5s connect timeout, 1 retry). `list_models` sorts by key so `/model N` numbering is stable. `cli._prepare_model` loads the chosen model if needed and pins it in `lm.cfg`.
 
-Embeddings (`embeddings.LMStudio`) add the nomic `search_query:` / `search_document:` prefixes when the model name contains "nomic".
+Embeddings (`embeddings.LMStudio`) add per-model query/document prefixes from `embedding_prefixes`: nomic `search_query:`/`search_document:`, a Qwen3-Embedding query instruction (documents bare) and EmbeddingGemma's task prefixes; other models get none. Changing a model's prefixes also requires re-embedding.

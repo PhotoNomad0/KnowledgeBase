@@ -61,13 +61,26 @@ def _store() -> Store:
     return Store(settings.db_path)
 
 
+_warned_model_mismatch: list[bool] = []
+
+
 def _query_vec(store: Store, query: str, cfg=None) -> list[float] | None:
+    cfg = cfg or settings
     if store.dim is None:
+        return None
+    if store.embedding_model != cfg.embedding_model:
+        if _warned_model_mismatch:
+            return None
+        _warned_model_mismatch.append(True)  # once per run, not every chat turn
+        console.print(
+            f"[yellow]Stored embeddings come from {store.embedding_model}, but embedding_model is "
+            f"{cfg.embedding_model}; keyword search only. Run `kb reset-embeddings` then `kb embed`.[/]"
+        )
         return None
     from .embeddings import LMStudio
 
     try:
-        return LMStudio(cfg or settings).embed_query(query)
+        return LMStudio(cfg).embed_query(query)
     except Exception as e:  # noqa: BLE001
         console.print(f"[yellow]LM Studio unavailable ({e}); keyword search only[/]")
         return None
@@ -249,14 +262,18 @@ def embed():
     from .ingest import embed_missing
 
     store = _store()
-    with console.status("Embedding") as status:
-        n = embed_missing(store, settings, progress=status.update)
+    try:
+        with console.status("Embedding") as status:
+            n = embed_missing(store, settings, progress=status.update)
+    except RuntimeError as e:  # model or size mismatch with the stored vectors
+        console.print(f"[red]{e}[/]")
+        raise typer.Exit(1) from None
     console.print(f"Embedded {n} chunks.")
 
 
 @app.command("reset-embeddings")
 def reset_embeddings():
-    """Drop all embeddings (e.g. after changing KB_EMBEDDING_MODEL), then run `kb embed`."""
+    """Drop all embeddings (e.g. after changing embedding_model), then run `kb embed`."""
     _store().reset_embeddings()
     console.print("Embeddings cleared. Run `kb embed`.")
 
@@ -658,7 +675,7 @@ def stats():
     console.print(t)
     console.print(
         f"{s['pages']} pages, {s['chunks']} chunks, {s['embedded']} embedded"
-        + (f" (dim {s['dim']})" if s["dim"] else "")
+        + (f" ({s['embedding_model']}, dim {s['dim']})" if s["dim"] else "")
         + f"\nDB: {settings.db_path}"
     )
 

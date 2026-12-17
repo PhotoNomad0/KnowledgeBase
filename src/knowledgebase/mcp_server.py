@@ -35,6 +35,10 @@ def _query_vector(query: str) -> list[float] | None:
     global _lm
     if store().dim is None:
         return None
+    if store().embedding_model != settings.embedding_model:
+        log.warning("stored embeddings come from %s, not %s; keyword search only",
+                    store().embedding_model, settings.embedding_model)
+        return None
     try:
         _lm = _lm or LMStudio(settings)
         return _lm.embed_query(query)
