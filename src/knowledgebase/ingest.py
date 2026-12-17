@@ -1,0 +1,113 @@
+"""Import pipeline: find sections -> parse pages -> diff -> chunk -> store -> embed."""
+
+import hashlib
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .chunking import chunk_text
+from .config import Settings
+from .embeddings import LMStudio
+from .onenote import iter_one_files, parse_one_file
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class ImportReport:
+    sections: int = 0
+    pages_added: int = 0
+    pages_updated: int = 0
+    pages_unchanged: int = 0
+    pages_removed: int = 0
+    chunks_embedded: int = 0
+    errors: list[str] = field(default_factory=list)
+    embed_error: str = ""
+
+
+def _hash(*parts: str) -> str:
+    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+
+
+def import_path(path: Path, store: Store, cfg: Settings, progress=None) -> ImportReport:
+    rep = ImportReport()
+    seen_sources: set[str] = set()
+    for sf in iter_one_files(path):
+        rep.sections += 1
+        seen_sources.add(sf.source_key)
+        if progress:
+            progress(f"{sf.section_group + '/' if sf.section_group else ''}{sf.section}")
+        try:
+            pages = parse_one_file(sf.path)
+        except Exception as e:  # noqa: BLE001 - keep importing other sections
+            rep.errors.append(f"{sf.source_key}: {type(e).__name__}: {e}")
+            continue
+
+        existing = store.page_hashes(sf.source_key)
+        current: set[str] = set()
+        for page in pages:
+            page_key = f"{sf.source_key}#{page.space}"
+            current.add(page_key)
+            h = _hash(page.title, page.text, sf.notebook, sf.section_group, sf.section)
+            if page_key in existing and existing[page_key][1] == h:
+                rep.pages_unchanged += 1
+                continue
+            if page_key in existing:
+                rep.pages_updated += 1
+            else:
+                rep.pages_added += 1
+            crumb = " > ".join(p for p in (sf.notebook, sf.section_group, sf.section, page.title) if p)
+            chunks = chunk_text(page.text, crumb, cfg.chunk_chars, cfg.chunk_overlap)
+            store.upsert_page(
+                {
+                    "page_key": page_key,
+                    "source_key": sf.source_key,
+                    "notebook": sf.notebook,
+                    "section_group": sf.section_group,
+                    "section": sf.section,
+                    "title": page.title,
+                    "text": page.text,
+                    "created": page.created,
+                    "modified": page.modified,
+                    "content_hash": h,
+                },
+                chunks,
+            )
+        stale = [pid for key, (pid, _) in existing.items() if key not in current]
+        store.delete_pages(stale)
+        rep.pages_removed += len(stale)
+
+    # Sections that disappeared from a re-imported notebook folder
+    if path.expanduser().is_dir():
+        prefix = path.expanduser().resolve().as_posix() + "/"
+        rows = store.db.execute(
+            "SELECT id, source_key FROM pages WHERE source_key LIKE ? ESCAPE '\\'",
+            (prefix.replace("%", "\\%").replace("_", "\\_") + "%",),
+        ).fetchall()
+        gone = [r[0] for r in rows if r[1] not in seen_sources]
+        store.delete_pages(gone)
+        rep.pages_removed += len(gone)
+
+    try:
+        rep.chunks_embedded = embed_missing(store, cfg, progress)
+    except Exception as e:  # noqa: BLE001 - keyword search still works without embeddings
+        rep.embed_error = f"{type(e).__name__}: {e}"
+    return rep
+
+
+def embed_missing(store: Store, cfg: Settings, progress=None) -> int:
+    todo = store.chunks_missing_embeddings()
+    if not todo:
+        return 0
+    lm = LMStudio(cfg)
+    done = 0
+    step = cfg.embed_batch * 4
+    for i in range(0, len(todo), step):
+        batch = todo[i : i + step]
+        vecs = lm.embed_documents([t for _, t in batch])
+        store.add_embeddings([cid for cid, _ in batch], vecs)
+        done += len(batch)
+        if progress:
+            progress(f"embedded {done}/{len(todo)} chunks")
+    return done
