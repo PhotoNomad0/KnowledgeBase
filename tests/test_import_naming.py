@@ -61,3 +61,34 @@ def test_migrates_v1_keys_and_drops_duplicate_copies(tmp_path):
     assert [tuple(r) for r in rows] == [("Computer/Mac/Tips#space-1", "Computer/Mac/Tips", "copy 1")]
     assert s.stats()["chunks"] == 1
     assert s.delete_notebook("Computer") == 1 and s.stats()["pages"] == 0
+
+
+def test_date_in_name():
+    from knowledgebase.onenote.extract import date_in_name
+
+    assert date_in_name("Computer 20261112") == (2026, 11, 12)
+    assert date_in_name("Computer (11-12-2026)") == (2026, 11, 12)
+    assert date_in_name("Computer 25.12.26") == (2026, 12, 25)
+    assert date_in_name("Windows 10") is None
+    assert date_in_name("Computer") is None
+
+
+def test_find_notebooks_picks_newest_export(tmp_path):
+    from knowledgebase.onenote.extract import find_notebooks
+
+    for d in ("Computer 20250101", "Computer 20261112", "Recipes 20260831", "Work-older 20240214", "empty"):
+        (tmp_path / d).mkdir()
+    for d in ("Computer 20250101", "Computer 20261112", "Recipes 20260831", "Work-older 20240214"):
+        (tmp_path / d / "S.one").write_bytes(b"")
+    (tmp_path / "notes.txt").write_text("x")
+
+    to_import, skipped = find_notebooks(tmp_path)
+    assert [(e.path.name, e.name) for e in to_import] == [
+        ("Computer 20261112", "Computer"),
+        ("Recipes 20260831", "Recipes"),
+        ("Work-older 20240214", "Work-older"),
+    ]
+    assert [e.path.name for e in skipped] == ["Computer 20250101"]
+
+    kept, skipped = find_notebooks(tmp_path, strip_dates=False)
+    assert len(kept) == 4 and not skipped

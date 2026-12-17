@@ -79,10 +79,75 @@ class _Opaque:
         return "<nested>"
 
 
+def _list_sizes(file, document) -> dict[int, int]:
+    """FileNodeListID -> number of FileNodes, from the transaction log ([MS-ONESTORE] 2.3.3).
+
+    Only the first cTransactionsInLog transactions are committed; later entries are ignored.
+    """
+    sizes = getattr(document, "_kb_list_sizes", None)
+    if sizes is not None:
+        return sizes
+    sizes = {}
+    header = document.header
+    fcr, remaining = header.fcrTransactionLog, header.cTransactionsInLog
+    pos = file.tell()
+    try:
+        pending: dict[int, int] = {}
+        while remaining > 0 and not fcr.isFcrNil() and fcr.cb >= 12:
+            file.seek(fcr.stp)
+            for _ in range((fcr.cb - 12) // 8):
+                src, switch = struct.unpack("<II", file.read(8))
+                if src == 1:  # sentinel: end of one transaction
+                    sizes.update(pending)
+                    pending = {}
+                    remaining -= 1
+                    if remaining == 0:
+                        break
+                elif src:
+                    pending[src] = switch
+            if remaining == 0:
+                break
+            file.seek(fcr.stp + fcr.cb - 12)
+            fcr = fn.FileChunkReference64x32(file.read(12))
+    finally:
+        file.seek(pos)
+    document._kb_list_sizes = sizes
+    return sizes
+
+
+def _fragment_init(self, file, document, end):
+    """FileNodeListFragment that stops at the node count from the transaction log.
+
+    Upstream reads until the fragment runs out, so stale bytes left after a list's last node
+    are parsed as garbage nodes ("'FileNode' object has no attribute 'data'").
+    """
+    limit_of = _list_sizes(file, document)
+    self.fileNodes = []
+    self.fileNodeListHeader = fn.FileNodeListHeader(file)
+    list_id = self.fileNodeListHeader.FileNodeListID
+    counts = document.__dict__.setdefault("_kb_nodes_read", {})
+    if self.fileNodeListHeader.nFragmentSequence == 0:
+        counts[list_id] = 0
+    limit = limit_of.get(list_id)
+    while file.tell() + 24 < end:
+        if limit is not None and counts.get(list_id, 0) >= limit:
+            break
+        node = fn.FileNode(file, document)
+        node_id = node.file_node_header.file_node_id
+        if node_id in (0, 0xFF):  # padding / ChunkTerminatorFND
+            break
+        self.fileNodes.append(node)
+        counts[list_id] = counts.get(list_id, 0) + 1
+    file.seek(end - 20)
+    self.nextFragment = fn.FileChunkReference64x32(file.read(12))
+    (self.footer,) = struct.unpack("<Q", file.read(8))
+
+
 def apply() -> None:
     global _applied
     if _applied:
         return
     fn.ObjectSpaceObjectStreamOfIDs.read = _read
     fn.PropertySet.__init__ = _property_set_init
+    fn.FileNodeListFragment.__init__ = _fragment_init
     _applied = True

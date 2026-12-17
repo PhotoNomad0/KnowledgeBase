@@ -42,6 +42,7 @@ uv run kb chat                                 # interactive chat with your note
   - `kb import "Some Export" --as Computer`: picks the notebook name explicitly.
 
   Without either, the export is imported as a separate notebook named `Computer 20261112`.
+- **A whole folder of exports:** `kb import-all ~/OneNote` imports every notebook folder (and `.onepkg`) inside it, with dates stripped: `Computer 20261112` updates `Computer`, `Recipes 20260831` becomes `Recipes`, and so on. If the folder holds several exports of one notebook, only the newest (by the date in its name) is imported. `--dry-run` shows the plan; `--keep-date` keeps the folder names as they are.
 - **Removing a notebook:** `kb remove "Computer 20261112"` deletes its pages, chunks and embeddings (it asks first; `-y` skips the question). Your OneNote files are never touched.
 - **No embedding model:** if LM Studio isn't running or has no embedding model loaded, import still works with keyword search only. Run `kb embed` later to add the embeddings.
 - **Changing embedding model:** set `KB_EMBEDDING_MODEL`, then run `kb reset-embeddings && kb embed`.

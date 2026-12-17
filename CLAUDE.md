@@ -15,6 +15,7 @@ uv run pytest tests/test_store.py::test_upsert_search_and_replace   # single tes
 KB_SAMPLE_NOTEBOOK=~/OneNote/Computer uv run pytest tests/test_parse.py   # parse a real notebook
 uv run kb import <folder|.one|.onepkg>    # incremental: unchanged pages skipped, removed ones deleted
 uv run kb import "Computer 20261112" --strip-date   # or --as Computer: update an existing notebook from a newer export
+uv run kb import-all ~/OneNote [--dry-run]   # every export folder in it, dates stripped, newest export per name
 uv run kb remove <notebook> [-y]          # delete a notebook from the KB
 uv run kb embed                           # backfill embeddings (needs LM Studio + embedding model loaded)
 uv run kb search "query" / kb show <page_id> / kb stats / kb ask "question"
@@ -33,7 +34,7 @@ Pipeline (`ingest.import_path`): `onenote.extract.iter_one_files` → `onenote.p
 
 ### OneNote parsing (the fragile part)
 
-- **pyOneNote is patched at runtime.** `_pyonenote_fixes.apply()` (called on import of `parse.py`) monkeypatches upstream bugs. Its `ObjectSpaceObjectStreamOfIDs.read()` never advanced, so every object reference resolved wrong. Its `PropertySet` lacked `ArrayOfPropertyValues` and nested property-set support. The git dependency is pinned to an exact rev in `pyproject.toml` because the patch replaces internals. Re-check the patch before bumping it.
+- **pyOneNote is patched at runtime.** `_pyonenote_fixes.apply()` (called on import of `parse.py`) monkeypatches upstream bugs. Its `ObjectSpaceObjectStreamOfIDs.read()` never advanced, so every object reference resolved wrong. Its `PropertySet` lacked `ArrayOfPropertyValues` and nested property-set support. Its `FileNodeListFragment` read nodes until the fragment ran out, parsing stale bytes after a list's end as garbage nodes; the patch stops at the node count from the file's transaction log (`_list_sizes`). The git dependency is pinned to an exact rev in `pyproject.toml` because the patch replaces internals. Re-check the patch before bumping it.
 - **One object space = one page.** `_collect_spaces` walks the raw file-node tree itself, tracking object space (`ObjectSpaceManifestListReferenceFND`) and revisions (`RevisionManifestStart*`, role declarations, `RootObjectReference*`).
 - **Pages are rendered from the newest revision.** `_Space.current()` picks the latest role-1 revision in the default context. `resolve()` merges objects up the `ridDependent` chain, so pages render from their newest revision, not stale copies.
 - **Rendering walks children from the root.** `_PageRenderer` goes root `jcidPageManifestNode` → `jcidPageNode` → title/outlines → outline elements → rich text and tables.

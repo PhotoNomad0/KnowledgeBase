@@ -79,31 +79,89 @@ def import_cmd(
     Pages are matched by notebook name, so importing a newer export under the same name
     (via --as or --strip-date) updates that notebook: changed pages are re-indexed, deleted ones removed.
     """
-    from .ingest import import_path
-
     if as_name and len(paths) > 1:
         raise typer.BadParameter("--as works with one path at a time", param_hint="--as")
     strip = settings.strip_date if strip_date is None else strip_date
     store = _store()
     existing = {r["notebook"] for r in store.list_notebooks()}
     for path in paths:
-        with console.status(f"Importing {path}") as status:
-            rep = import_path(
-                path, store, settings, progress=lambda m: status.update(f"{path.name}: {m}"),
-                notebook=as_name, strip_dates=strip,
-            )
-        action = "updated" if rep.notebook in existing else "new"
-        console.print(
-            f"[bold]{path}[/] -> notebook [cyan]{rep.notebook}[/] ({action}): {rep.sections} sections, {rep.pages_added} added, {rep.pages_updated} updated, "
-            f"{rep.pages_unchanged} unchanged, {rep.pages_removed} removed, {rep.chunks_embedded} chunks embedded"
+        _import_one(store, path, existing, notebook=as_name, strip_dates=strip)
+
+
+def _import_one(store: Store, path: Path, existing: set[str], notebook: str | None = None, strip_dates: bool = False):
+    from .ingest import import_path
+
+    with console.status(f"Importing {path}") as status:
+        rep = import_path(
+            path, store, settings, progress=lambda m: status.update(f"{path.name}: {m}"),
+            notebook=notebook, strip_dates=strip_dates,
         )
-        for err in rep.errors:
-            console.print(f"[red]error[/] {err}")
-        if rep.embed_error:
-            console.print(
-                f"[yellow]Embedding skipped: {rep.embed_error}[/]\n"
-                "Keyword search works now. Load an embedding model in LM Studio and run `kb embed`."
-            )
+    action = "updated" if rep.notebook in existing else "new"
+    existing.add(rep.notebook)
+    console.print(
+        f"[bold]{path}[/] -> notebook [cyan]{rep.notebook}[/] ({action}): {rep.sections} sections, {rep.pages_added} added, {rep.pages_updated} updated, "
+        f"{rep.pages_unchanged} unchanged, {rep.pages_removed} removed, {rep.chunks_embedded} chunks embedded"
+    )
+    for err in rep.errors:
+        console.print(f"[red]error[/] {err}")
+    if rep.embed_error:
+        console.print(
+            f"[yellow]Embedding skipped: {rep.embed_error}[/]\n"
+            "Keyword search works now. Load an embedding model in LM Studio and run `kb embed`."
+        )
+    return rep
+
+
+@app.command("import-all")
+def import_all(
+    parent: Annotated[Path, typer.Argument(help="Folder holding notebook export folders / .onepkg files")],
+    strip_date: Annotated[
+        bool,
+        typer.Option("--strip-date/--keep-date", help="Drop trailing dates from folder names (default: strip)"),
+    ] = True,
+    dry_run: Annotated[bool, typer.Option("--dry-run", "-n", help="Only show what would be imported")] = False,
+):
+    """Import every notebook in a folder, e.g. ~/OneNote/{Computer 20261112, Recipes 20260831, ...}.
+
+    With dates stripped, each export updates the notebook of the same name. If a folder holds several
+    exports of one notebook, only the newest (by the date in its name) is imported.
+    """
+    from .onenote.extract import find_notebooks
+
+    parent = parent.expanduser()
+    if not parent.is_dir():
+        raise typer.BadParameter(f"not a folder: {parent}", param_hint="PARENT")
+    to_import, skipped = find_notebooks(parent, strip_date)
+    if not to_import:
+        console.print(f"[yellow]No notebook folders or .onepkg files in {parent}[/]")
+        raise typer.Exit(1)
+    store = _store()
+    existing = {r["notebook"] for r in store.list_notebooks()}
+    for e in skipped:
+        console.print(f"[yellow]skip[/] {e.path.name} (older export of [cyan]{e.name}[/])")
+    if dry_run:
+        for e in to_import:
+            action = "update" if e.name in existing else "new"
+            console.print(f"{e.path.name} -> notebook [cyan]{e.name}[/] ({action})")
+        return
+    totals = dict(added=0, updated=0, removed=0, errors=0)
+    for i, e in enumerate(to_import, 1):
+        console.rule(f"[{i}/{len(to_import)}] {e.name}")
+        try:
+            rep = _import_one(store, e.path, existing, notebook=e.name)
+        except Exception as exc:  # noqa: BLE001 - keep going with the other notebooks
+            console.print(f"[red]failed[/] {e.path}: {exc}")
+            totals["errors"] += 1
+            continue
+        totals["added"] += rep.pages_added
+        totals["updated"] += rep.pages_updated
+        totals["removed"] += rep.pages_removed
+        totals["errors"] += len(rep.errors)
+    console.rule()
+    console.print(
+        f"{len(to_import)} notebooks: {totals['added']} pages added, {totals['updated']} updated, "
+        f"{totals['removed']} removed, {totals['errors']} errors"
+    )
 
 
 @app.command()

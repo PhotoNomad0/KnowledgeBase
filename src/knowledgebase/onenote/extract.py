@@ -16,7 +16,7 @@ _TRAILING_DATE = re.compile(
     r"""[\s_\-–—.]*            # separator before the date
         [(\[]?
         (?: (?P<y>(?:19|20)\d{2})[-_.]?(?P<m>\d{2})[-_.]?(?P<d>\d{2})   # yyyymmdd / yyyy-mm-dd
-          | (?P<a>\d{1,2})[-_.](?P<b>\d{1,2})[-_.](?:\d{4}|\d{2})     # mm-dd-yyyy / dd.mm.yy
+          | (?P<a>\d{1,2})[-_.](?P<b>\d{1,2})[-_.](?P<yy>\d{4}|\d{2})  # mm-dd-yyyy / dd.mm.yy
         )
         (?:[\sT_\-]?\d{2}[:.\-]?\d{2}(?:[:.\-]?\d{2})?)?   # optional time
         [)\]]?\s*$""",
@@ -36,6 +36,19 @@ def strip_date(name: str) -> str:
         ok = 1 <= min(a, b) <= 12 and max(a, b) <= 31
     stripped = name[: m.start()].strip() if ok else ""
     return stripped or name
+
+
+def date_in_name(name: str) -> tuple[int, int, int] | None:
+    """The trailing date of a name as (year, month, day), or None. m-d-y is assumed for non-ISO dates
+    (d-m-y when the first number can't be a month)."""
+    m = _TRAILING_DATE.search(name)
+    if not m or strip_date(name) == name:
+        return None
+    if m["y"]:
+        return int(m["y"]), int(m["m"]), int(m["d"])
+    a, b, yy = int(m["a"]), int(m["b"]), int(m["yy"])
+    year = yy if yy >= 100 else 2000 + yy
+    return (year, b, a) if a > 12 else (year, a, b)
 
 
 def notebook_name_for(path: Path, strip_dates: bool = False) -> str:
@@ -77,6 +90,42 @@ def is_whole_notebook(path: Path) -> bool:
     """A folder or .onepkg holds a whole notebook; a single .one file is just one section."""
     path = path.expanduser()
     return path.is_dir() or path.suffix.lower() == ".onepkg"
+
+
+@dataclass(frozen=True)
+class NotebookExport:
+    path: Path
+    name: str  # notebook name it will be imported as
+
+
+def find_notebooks(parent: Path, strip_dates: bool = True) -> tuple[list[NotebookExport], list[NotebookExport]]:
+    """Find notebook exports directly inside ``parent``: subfolders containing .one files and .onepkg files.
+
+    Returns (to_import, skipped). When several exports map to the same notebook name
+    (e.g. "Computer 20250101" and "Computer 20261112"), only the newest is imported: newest by the
+    date in its name, then by modification time. The others are returned as skipped.
+    """
+    parent = parent.expanduser().resolve()
+    found: list[NotebookExport] = []
+    for p in sorted(parent.iterdir()):
+        if p.name.startswith(".") or p.name in SKIP_DIRS:
+            continue
+        if (p.is_dir() and any(p.rglob("*.one"))) or (p.is_file() and p.suffix.lower() == ".onepkg"):
+            found.append(NotebookExport(p, notebook_name_for(p, strip_dates)))
+
+    def newest(e: NotebookExport):
+        return (date_in_name(e.path.stem if e.path.is_file() else e.path.name) or (0, 0, 0), e.path.stat().st_mtime)
+
+    by_name: dict[str, list[NotebookExport]] = {}
+    for e in found:
+        by_name.setdefault(e.name, []).append(e)
+    to_import, skipped = [], []
+    for group in by_name.values():
+        group.sort(key=newest, reverse=True)
+        to_import.append(group[0])
+        skipped.extend(group[1:])
+    to_import.sort(key=lambda e: e.name.lower())
+    return to_import, skipped
 
 
 def iter_one_files(path: Path, notebook: str | None = None) -> Iterator[SectionFile]:
