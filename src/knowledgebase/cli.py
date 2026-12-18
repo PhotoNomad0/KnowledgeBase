@@ -113,9 +113,17 @@ def _prepare_model(lm) -> str:
     """
     model = lm.chat_model()
     try:
-        loaded = {m.key for m in lm.list_models() if m.loaded}
+        models = lm.list_models()
+    except ConnectionError:
+        raise
     except Exception:  # noqa: BLE001 - listing is best effort
-        loaded = {model}
+        models = []
+    loaded = {m.key for m in models if m.loaded} if models else {model}
+    if models and model not in {m.key for m in models}:
+        raise RuntimeError(
+            f"{model} isn't on this server. Choose one of its models with `kb models` and "
+            "`kb config set model NAME` (or `kb chat -m NAME`), or point `url` at the server that has it."
+        )
     if model not in loaded:
         with console.status(f"Loading {model} on {lm.cfg.lmstudio_url}…"):
             lm.load_model(model)
