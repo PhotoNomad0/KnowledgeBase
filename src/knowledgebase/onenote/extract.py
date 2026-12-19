@@ -1,4 +1,4 @@
-"""Find .one section files in a notebook folder, a single .one file, or a .onepkg archive."""
+"""Find section files (.one, Markdown, PDF) in a notebook folder, a single file, or a .onepkg archive."""
 
 import re
 import shutil
@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SKIP_DIRS = {"OneNote_RecycleBin"}
+MARKDOWN_SUFFIXES = {".md", ".markdown"}
+PDF_SUFFIXES = {".pdf"}
+DOCUMENT_SUFFIXES = MARKDOWN_SUFFIXES | PDF_SUFFIXES
 
 # A trailing date in a folder/package name: "Computer 20261112", "Computer_2026-11-12",
 # "Computer (11-12-2026)", "Computer - 2026.11.12", "Computer 11.12.26"
@@ -53,7 +56,12 @@ def date_in_name(name: str) -> tuple[int, int, int] | None:
 
 def notebook_name_for(path: Path, strip_dates: bool = False) -> str:
     path = path.expanduser().resolve()
-    name = path.parent.name if path.suffix.lower() == ".one" else (path.stem if path.is_file() else path.name)
+    if path.is_dir():
+        name = path.name
+    elif path.suffix.lower() == ".one" or path.suffix.lower() in DOCUMENT_SUFFIXES:
+        name = path.parent.name  # one section of the notebook its folder is
+    else:
+        name = path.stem if path.is_file() else path.name
     return strip_date(name) if strip_dates else name
 
 
@@ -62,7 +70,7 @@ class SectionFile:
     path: Path  # actual file to parse (may be inside a temp dir)
     notebook: str
     section_group: str  # "Group/Sub" or "" for top level
-    section: str
+    section: str  # file name; documents keep their extension, so Tips.one and Tips.md don't collide
 
     @property
     def source_key(self) -> str:
@@ -71,12 +79,21 @@ class SectionFile:
         return "/".join(p for p in (self.notebook, self.section_group, self.section) if p)
 
 
+def _is_skipped_document(rel: Path) -> bool:
+    """Documents in hidden or dependency folders (.git, .obsidian, .venv, node_modules) aren't notes."""
+    return any(part.startswith(".") or part == "node_modules" for part in rel.parts)
+
+
 def _walk_notebook(root: Path, notebook: str) -> Iterator[SectionFile]:
-    for one in sorted(root.rglob("*.one")):
-        rel = one.relative_to(root)
-        if any(part in SKIP_DIRS for part in rel.parts):
+    for p in sorted(root.rglob("*")):
+        suffix = p.suffix.lower()
+        is_doc = suffix in DOCUMENT_SUFFIXES
+        if not (is_doc or suffix == ".one") or not p.is_file():
             continue
-        yield SectionFile(path=one, notebook=notebook, section_group="/".join(rel.parts[:-1]), section=one.stem)
+        rel = p.relative_to(root)
+        if any(part in SKIP_DIRS for part in rel.parts) or (is_doc and _is_skipped_document(rel)):
+            continue
+        yield SectionFile(p, notebook, "/".join(rel.parts[:-1]), p.name if is_doc else p.stem)
 
 
 def _extract_onepkg(pkg: Path, dest: Path) -> None:
@@ -87,7 +104,7 @@ def _extract_onepkg(pkg: Path, dest: Path) -> None:
 
 
 def is_whole_notebook(path: Path) -> bool:
-    """A folder or .onepkg holds a whole notebook; a single .one file is just one section."""
+    """A folder or .onepkg holds a whole notebook; a single .one, Markdown or PDF file is just one section."""
     path = path.expanduser()
     return path.is_dir() or path.suffix.lower() == ".onepkg"
 
@@ -139,9 +156,11 @@ def iter_one_files(path: Path, notebook: str | None = None) -> Iterator[SectionF
         yield from _walk_notebook(path, name)
     elif path.suffix.lower() == ".one":
         yield SectionFile(path, name, "", path.stem)
+    elif path.suffix.lower() in DOCUMENT_SUFFIXES:
+        yield SectionFile(path, name, "", path.name)
     elif path.suffix.lower() == ".onepkg":
         with tempfile.TemporaryDirectory(prefix="kb-onepkg-") as tmp:
             _extract_onepkg(path, Path(tmp))
             yield from _walk_notebook(Path(tmp), name)
     else:
-        raise ValueError(f"Unsupported file: {path} (expected a folder, .one or .onepkg)")
+        raise ValueError(f"Unsupported file: {path} (expected a folder, .one, .onepkg, .md or .pdf)")

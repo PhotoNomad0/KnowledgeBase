@@ -1,6 +1,6 @@
 # KnowledgeBase
 
-Import OneNote notebooks (`.one` / `.onepkg`) into a local, searchable knowledge base and chat with it through Claude (MCP), or locally through LM Studio.
+Import OneNote notebooks (`.one` / `.onepkg`), Markdown and PDF files into a local, searchable knowledge base and chat with it through Claude (MCP), or locally through LM Studio.
 
 - **Parsing:** [pyOneNote](https://github.com/DissectMalware/pyOneNote) with fixes in `src/knowledgebase/onenote/_pyonenote_fixes.py`. Each page is rebuilt from its newest revision: title, nested outlines and tables. Text from `.txt`/`.pdf` attachments is indexed as separate pages.
 - **Storage:** a single SQLite file (`data/kb.sqlite`). It holds an FTS5 keyword index and a [sqlite-vec](https://github.com/asg017/sqlite-vec) vector index, combined by reciprocal rank fusion.
@@ -24,6 +24,8 @@ lms load text-embedding-qwen3-embedding-0.6b
 
 ```sh
 uv run kb import ~/OneNote/Computer           # a notebook folder, a .one file, or a .onepkg
+uv run kb import ~/Documents/Manuals          # a folder of .md / .pdf files (subfolders included)
+uv run kb import router.pdf --as Manuals       # one file, into the notebook "Manuals"
 uv run kb import-all ~/OneNote                 # every notebook export in a folder, dates stripped from names
 uv run kb remove "Old Notebook"                # delete a notebook from the KB
 uv run kb stats
@@ -41,6 +43,11 @@ uv run kb config                               # show saved settings; kb config 
 **Thinking:** reasoning models (Qwen3, gemma-4 thinking, etc.) think before answering, which is often much slower. `--no-think` (on `kb chat` and `kb ask`) or `KB_THINKING=false` skips the thinking step. It sends `reasoning_effort="none"`, and falls back to Qwen's `/no_think` switch if the server rejects that.
 
 - **Re-importing:** run the same command again. Unchanged pages are skipped, edited pages are re-indexed, and deleted pages/sections are removed.
+- **Markdown and PDF files:** importing a folder picks up every `.md`, `.markdown` and `.pdf` in it, next to any `.one` files (hidden folders and `node_modules` are skipped). The folder becomes the notebook and each file a section.
+  - A Markdown file is one page, titled by its front matter `title`, first `# heading` or file name.
+  - A PDF is one page per PDF page (`Manual, p. 12`). Scanned PDFs without a text layer, and PDFs that need a password, are reported as errors.
+  - A single file goes into the notebook named after its folder, or the one given with `--as`. Don't add loose files to a notebook you also import as a whole folder or `.onepkg`: the next whole import removes everything that isn't in it. Give them their own notebook instead.
+  - `kb import-all` only looks for OneNote exports, but Markdown and PDF files inside those folders are imported too.
 - **Newer exports of the same notebook:** pages are matched by *notebook name* + section path + OneNote's internal page id, not by file location. To update `Computer` from a dated export such as `Computer 20261112`, use either:
   - `kb import "Computer 20261112" --strip-date`: drops a trailing date from the folder name (`20261112`, `2026-11-12`, `(11-12-2026)`, …). Set `KB_STRIP_DATE=true` to make this the default.
   - `kb import "Some Export" --as Computer`: picks the notebook name explicitly.
@@ -121,5 +128,5 @@ KB_SAMPLE_NOTEBOOK=~/OneNote/Computer uv run pytest   # also parse a real notebo
 
 ## Limitations
 
-- Images, ink and handwriting aren't indexed (no OCR). Only text and text/PDF attachments are.
+- Images, ink and handwriting aren't indexed (no OCR). Only text, text/PDF attachments, and Markdown and PDF files are.
 - Text order within a page follows OneNote's outline structure. Freely positioned outlines may appear in a different order than on screen.

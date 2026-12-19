@@ -14,7 +14,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 mcp = MCPServer(
     "onenote-kb",
     instructions=(
-        "Search the user's personal OneNote notes. Use search_notes first, then get_page for full "
+        "Search the user's personal notes (OneNote, Markdown and PDF files). Use search_notes first, then get_page for full "
         "text of promising pages. Cite pages by their path when answering."
     ),
 )
@@ -49,7 +49,7 @@ def _query_vector(query: str) -> list[float] | None:
 
 @mcp.tool()
 def search_notes(query: str, limit: int = 8, notebook: str | None = None) -> str:
-    """Search the OneNote notes (hybrid keyword + semantic). Returns matching pages with snippets and page ids.
+    """Search the user's notes (hybrid keyword + semantic). Returns matching pages with snippets and page ids.
 
     Args:
         query: natural-language question or keywords

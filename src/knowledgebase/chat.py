@@ -2,7 +2,7 @@
 
 import re
 
-CHAT_SYSTEM = """You are a helpful assistant answering questions from the user's personal OneNote notes.
+CHAT_SYSTEM = """You are a helpful assistant answering questions from the user's personal notes (OneNote, Markdown and PDF files).
 The last user message holds notes retrieved for the current question, then the question itself.
 Answer only the current question. Earlier messages are background for follow-up questions: don't repeat earlier answers.
 If the notes don't contain the answer, say so instead of guessing.

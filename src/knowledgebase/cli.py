@@ -10,7 +10,7 @@ from rich.table import Table
 from .config import settings
 from .store import Store
 
-app = typer.Typer(help="Searchable knowledge base built from OneNote files.", no_args_is_help=True)
+app = typer.Typer(help="Searchable knowledge base built from OneNote, Markdown and PDF files.", no_args_is_help=True)
 console = Console()
 
 CHUNKS_PER_PAGE = 4  # chat/ask: at most this many matching chunks from one page
@@ -143,7 +143,7 @@ def _print_models(models, current: str = "") -> None:
 
 @app.command("import")
 def import_cmd(
-    paths: Annotated[list[Path], typer.Argument(help="Notebook folders, .one or .onepkg files")],
+    paths: Annotated[list[Path], typer.Argument(help="Folders, or .one, .onepkg, .md or .pdf files")],
     as_name: Annotated[
         str | None,
         typer.Option("--as", help="Import as this notebook name, e.g. a dated export as a newer copy of 'Computer'"),
@@ -157,7 +157,10 @@ def import_cmd(
         ),
     ] = None,
 ):
-    """Import (or re-import) OneNote notebooks. Unchanged pages are skipped.
+    """Import (or re-import) OneNote notebooks, Markdown and PDF files. Unchanged pages are skipped.
+
+    A folder becomes one notebook, with everything inside it. A single file goes into the notebook
+    named after its folder, or the one given with --as.
 
     Pages are matched by notebook name, so importing a newer export under the same name
     (via --as or --strip-date) updates that notebook: changed pages are re-indexed, deleted ones removed.
@@ -261,7 +264,7 @@ def remove(
     if not yes and not _confirm(f"Remove notebook {notebook!r} ({names[notebook]} pages)?"):
         raise typer.Abort()
     n = store.delete_notebook(notebook)
-    console.print(f"Removed {n} pages from {notebook!r}. The OneNote files themselves are untouched.")
+    console.print(f"Removed {n} pages from {notebook!r}. The original files are untouched.")
 
 
 @app.command()

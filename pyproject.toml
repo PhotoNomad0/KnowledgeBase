@@ -10,7 +10,7 @@ dependencies = [
     "prompt-toolkit>=3.0.53",
     "pydantic-settings>=2.16.4",
     "pyonenote",
-    "pypdf>=7.4.0",
+    "pypdf[crypto]>=7.4.0",
     "rich>=15.0.0",
     "sqlite-vec>=0.1.9",
     "typer>=0.29.4",

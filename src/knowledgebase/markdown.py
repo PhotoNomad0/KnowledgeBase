@@ -8,6 +8,8 @@ lines become (nested) bullets, and runs of table rows become Markdown tables.
 import re
 from pathlib import Path
 
+from .onenote.extract import MARKDOWN_SUFFIXES
+
 
 def _table(rows: list[str]) -> list[str]:
     cells = [[c.strip() for c in r.strip().strip("|").split("|")] for r in rows]
@@ -25,6 +27,8 @@ def _escape(line: str) -> str:
 
 def page_to_markdown(page) -> str:
     """page: a row from the pages table (title, notebook, section_group, section, created, modified, text)."""
+    if page["section"].lower().endswith(tuple(MARKDOWN_SUFFIXES)):
+        return page["text"].strip() + "\n"  # imported from a Markdown file: already Markdown
     crumb = " > ".join(x for x in (page["notebook"], page["section_group"], page["section"]) if x)
     meta = [f"*{crumb}*"]
     dates = [f"{k}: {page[k]}" for k in ("created", "modified") if page[k]]

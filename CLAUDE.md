@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Python 3.13 / uv project that imports OneNote notebooks (`.one` files, folders, `.onepkg`) into a local SQLite knowledge base. The KB supports hybrid keyword + semantic search and is exposed to Claude as an MCP server. Embeddings (and the local `kb ask` / `kb chat`) come from LM Studio's OpenAI-compatible server. The original plan is in `plans/onenote-knowledge-base.md`.
+A Python 3.13 / uv project that imports OneNote notebooks (`.one` files, folders, `.onepkg`), Markdown and PDF files into a local SQLite knowledge base. The KB supports hybrid keyword + semantic search and is exposed to Claude as an MCP server. Embeddings (and the local `kb ask` / `kb chat`) come from LM Studio's OpenAI-compatible server. The original plan is in `plans/onenote-knowledge-base.md`.
 
 ## Commands
 
@@ -13,7 +13,7 @@ uv sync                                   # install (the project is a package; t
 uv run pytest                             # all tests
 uv run pytest tests/test_store.py::test_upsert_search_and_replace   # single test
 KB_SAMPLE_NOTEBOOK=/path/to/notebook uv run pytest tests/test_parse.py   # parse a real notebook
-uv run kb import <folder|.one|.onepkg>    # incremental: unchanged pages skipped, removed ones deleted
+uv run kb import <folder|.one|.onepkg|.md|.pdf>    # incremental: unchanged pages skipped, removed ones deleted
 uv run kb import "Computer 20261112" --strip-date   # or --as Computer: update an existing notebook from a newer export
 uv run kb import-all <folder> [--dry-run]          # every export folder in it, dates stripped, newest export per name
 uv run kb remove <notebook> [-y]          # delete a notebook from the KB
@@ -31,7 +31,11 @@ uv run kb serve-mcp                       # MCP server on stdio
 
 ## Architecture
 
-Pipeline (`ingest.import_path`): `onenote.extract.iter_one_files` → `onenote.parse.parse_one_file` → content-hash diff against `store.page_hashes` → `chunking.chunk_text` → `Store.upsert_page` → `embed_missing` (LM Studio).
+Pipeline (`ingest.import_path`): `onenote.extract.iter_one_files` → `documents.parse_file` (by extension: `onenote.parse.parse_one_file`, `parse_markdown`, `parse_pdf`) → content-hash diff against `store.page_hashes` → `chunking.chunk_text` → `Store.upsert_page` → `embed_missing` (LM Studio).
+
+### Markdown and PDF files (`documents.py`)
+
+`iter_one_files` also yields `.md`/`.markdown`/`.pdf` files (`DOCUMENT_SUFFIXES` in `extract.py`). Their section name keeps the extension, so `Tips.one` and `Tips.md` get different source keys (equal keys would delete each other's pages as stale). Markdown is one page (`space = "md"`) stored as written, and `page_to_markdown` returns it verbatim. A PDF is one page per PDF page (`space = "p<n>"`), with layout whitespace collapsed because indentation means outline depth in page text. A PDF with no text raises, so it is reported and earlier pages are kept. `find_notebooks` (import-all) still requires `.one`/`.onepkg`.
 
 ### OneNote parsing (the fragile part)
 

@@ -7,8 +7,9 @@ from pathlib import Path
 
 from .chunking import chunk_text
 from .config import Settings
+from .documents import parse_file
 from .embeddings import LMStudio
-from .onenote import iter_one_files, parse_one_file
+from .onenote import iter_one_files
 from .onenote.extract import is_whole_notebook, notebook_name_for
 from .store import Store
 
@@ -40,9 +41,9 @@ def import_path(
     notebook: str | None = None,
     strip_dates: bool = False,
 ) -> ImportReport:
-    """Import a notebook folder, .onepkg or .one file.
+    """Import a notebook folder, .onepkg, .one, Markdown or PDF file.
 
-    Pages are matched by notebook name + section path + OneNote page id, so importing a newer
+    Pages are matched by notebook name + section path + page id (OneNote's, or the PDF page number), so importing a newer
     copy of a notebook under the same name (``notebook``, or the folder name with ``strip_dates``)
     updates it in place.
     """
@@ -55,7 +56,7 @@ def import_path(
         if progress:
             progress(f"{sf.section_group + '/' if sf.section_group else ''}{sf.section}")
         try:
-            pages = parse_one_file(sf.path)
+            pages = parse_file(sf.path)
         except Exception as e:  # noqa: BLE001 - keep importing other sections
             rep.errors.append(f"{sf.source_key}: {type(e).__name__}: {e}")
             continue
@@ -94,7 +95,7 @@ def import_path(
         store.delete_pages(stale)
         rep.pages_removed += len(stale)
 
-    # Sections that disappeared: only when a whole notebook was imported (not a single .one file)
+    # Sections that disappeared: only when a whole notebook was imported (not a single file)
     # (sections that failed to parse are in seen_sources, so their pages are kept)
     if is_whole_notebook(path):
         gone = [pid for pid, key in store.notebook_sources(name) if key not in seen_sources]
