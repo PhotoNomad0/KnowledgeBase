@@ -307,13 +307,18 @@ def search(
         console.print(f"[bold cyan][{h.page_id}][/] [bold]{h.path}[/]\n    {snippet}\n")
 
 
+def _location(p) -> str:
+    """Where a page lives: notebook > section group > section (empty parts left out)."""
+    return " > ".join(x for x in (p["notebook"], p["section_group"], p["section"]) if x)
+
+
 @app.command()
 def show(page_id: int):
     """Print a page's full text."""
     p = _store().get_page(page_id)
     if p is None:
         raise typer.Exit(f"No page {page_id}")
-    console.print(f"[bold]{p['title']}[/]  ({p['notebook']} > {p['section_group']} > {p['section']})")
+    console.print(f"[bold]{p['title']}[/]  ({_location(p)})", highlight=False)
     console.print(p["text"], markup=False, highlight=False)
 
 
@@ -462,7 +467,7 @@ def chat(
             if p is None:
                 console.print("[dim]Usage: /show <page_id>[/]")
             else:
-                console.print(f"[bold]{p['title']}[/]")
+                console.print(f"[bold]{p['title']}[/]  [dim]({_location(p)})[/]", highlight=False)
                 console.print(p["text"], markup=False, highlight=False)
             continue
         if question.split()[0] in ("/savechat", "/export"):
@@ -485,7 +490,7 @@ def chat(
                 console.print("[dim]Usage: /save <page_id> [folder or file.md][/]")
             else:
                 dest = save_page(p, Path(parts[2]) if len(parts) > 2 else Path("."))
-                console.print(f"[dim]Saved to {dest}[/]")
+                console.print(f"[dim]Saved {p['title']} ({_location(p)}) to {dest}[/]", highlight=False)
             continue
         if question.startswith("/think"):
             arg = question.removeprefix("/think").strip().lower()

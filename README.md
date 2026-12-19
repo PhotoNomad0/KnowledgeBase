@@ -34,7 +34,29 @@ uv run kb models                               # chat models on the LM Studio se
 uv run kb config                               # show saved settings; kb config set/unset KEY VALUE
 ```
 
-`kb chat` has a full line editor: ←/→, Backspace, Delete, Home/End, and ↑/↓ to recall earlier questions (saved in `data/chat_history`). It retrieves notes for every question, keeps the last few exchanges so follow-up questions work, and streams the answer. Inside the chat, `/help` lists the commands, `/sources` lists the pages used for the last answer, `/show N` prints a page, `/save N [path]` saves it as Markdown, `/savechat [folder or file.md]` saves the whole session (questions, answers and their sources; default `./Chat YYYY-MM-DD HHMM.md`), `/think on|off` toggles thinking, `/model` lists the server's models and `/model N` switches (loading it if needed), `/url` changes the LM Studio server, `/clear` starts over, and `/quit` exits. Options: `--notebook NAME`, `-n` (matching chunks per question, default 6; more, e.g. `-n 12`, suits broad questions but is slower; up to 4 from one page, sent together in page order), `--history` (exchanges kept), `--no-think`, `--model NAME`, `--url SERVER`. `/think`, `/model` and `/url` are saved, so the next chat starts the same way; the command-line options apply to one run only.
+### Command reference
+
+Run each with `uv run kb …`. `kb COMMAND --help` lists every option.
+
+| Command | What it does | Main options |
+|---|---|---|
+| `import PATH…` | Import or re-import notebook folders, `.one`, `.onepkg`, `.md` or `.pdf` files. Unchanged pages are skipped and removed ones are deleted. | `--as NAME`, `--strip-date` / `--keep-date` |
+| `import-all FOLDER` | Import every notebook export in a folder, with dates stripped from names and only the newest export of each notebook. | `--dry-run` (`-n`), `--keep-date` |
+| `remove NOTEBOOK` | Delete a notebook's pages, chunks and embeddings from the KB. | `-y` (don't ask) |
+| `embed` | Add embeddings for chunks that don't have one yet. Needs LM Studio, and loads the embedding model. | |
+| `reset-embeddings` | Drop all embeddings, e.g. after changing `embedding_model`. Then run `kb embed`. | |
+| `stats` | Show what's in the KB, and which embedding model made its vectors. | |
+| `search "QUERY"` | Hybrid keyword + semantic search, with the best match per page. | `-n` (results, default 8), `--notebook` |
+| `show PAGE_ID` | Print a page's full text. | |
+| `save PAGE_ID…` | Save pages as Markdown. | `-o` (folder, or a `.md` path for one page) |
+| `ask "QUESTION"` | Answer one question from your notes with the LM Studio chat model. | `-n`, `--no-think`, `-m MODEL`, `--url` |
+| `chat` | Interactive chat with your notes; type `/help` inside for its commands. | `-n`, `--notebook`, `--history`, `--no-think`, `-m MODEL`, `--url` |
+| `models` | List the models on the LM Studio server (● = loaded). | `--all` (include embedding models), `--url` |
+| `config` | Show saved settings. | |
+| `config set KEY VALUE` / `config unset KEY` | Save or remove a per-machine setting: `url`, `embedding_url`, `model`, `embedding_model`, `thinking`, `api_key`. | |
+| `serve-mcp` | Run the MCP server on stdio for Claude Code / Claude Desktop. | |
+
+`kb chat` has a full line editor: ←/→, Backspace, Delete, Home/End, and ↑/↓ to recall earlier questions (saved in `data/chat_history`). It retrieves notes for every question, keeps the last few exchanges so follow-up questions work, and streams the answer. Inside the chat, `/help` lists the commands, `/sources` lists the pages used for the last answer, `/show N` prints a page, `/save N [path]` saves it as Markdown, `/savechat [folder or file.md]` saves the whole session (questions, answers and their sources; default `./Chat YYYY-MM-DD HHMM.md`), `/think on|off` toggles thinking, `/model` lists the server's models and `/model N` switches (loading it if needed), `/url` changes the LM Studio server, `/clear` starts over, and `/quit` exits. Options: `--notebook NAME`, `-n` (matching chunks per question, default 12; up to 4 from one page, sent together in page order), `--history` (exchanges kept), `--no-think`, `--model NAME`, `--url SERVER`. `/think`, `/model` and `/url` are saved, so the next chat starts the same way; the command-line options apply to one run only.
 
 **Thinking:** reasoning models (Qwen3, gemma-4 thinking, etc.) think before answering, which is often much slower. `--no-think` (on `kb chat` and `kb ask`) or `KB_THINKING=false` skips the thinking step. It sends `reasoning_effort="none"`, and falls back to Qwen's `/no_think` switch if the server rejects that.
 
