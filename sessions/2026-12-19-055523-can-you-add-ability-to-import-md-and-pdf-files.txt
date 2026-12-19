@@ -1,0 +1,1236 @@
+ ▐▛███▛█   Claude Code v2.1.351
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/Development/Misc2/KnowledgeBase
+
+▎ Talk with Claude out loud · /voice call
+
+❯ can you add ability to import md and pdf files                                
+
+  Ran 5 shell commands · 1 failed (ctrl+o to expand)
+
+⏺ Bash(cat > src/knowledgebase/documents.py <<'EOF'
+      """Turn Markdown and PDF files into pages, alongside the OneNote parser.…)
+  ⎿  warning: `VIRTUAL_ENV=venv` does not match the project environment pat
+     h `.venv` and will be ignored; use `--active` to target the active env
+     ironment instead
+     … +11 lines (ctrl+o to expand)
+  ⎿  Created src/knowledgebase/documents.py +84
+       1 +"""Turn Markdown and PDF files into pages, alongside the OneNot
+         +e parser.                                                      
+       2 +                                                               
+       3 +A Markdown file is one page, kept as written. A PDF becomes one
+         + page per PDF page, so search                                  
+       4 +results point at a page number and long manuals aren't returned
+         + as one huge text.                                             
+       5 +"""                                                            
+       6 +                                                               
+       7 +import re                                                      
+       8 +from datetime import datetime                                  
+       9 +from pathlib import Path                                       
+      10 +                                                               
+      11 +from .onenote.extract import MARKDOWN_SUFFIXES, PDF_SUFFIXES   
+      12 +from .onenote.parse import Page, parse_one_file                
+      13 +                                                               
+      14 +_FRONT_MATTER = re.compile(r"\A---[ \t]*\n(.*?)\n(?:---|\.\.\.)
+         +[ \t]*(?:\n|\Z)", re.DOTALL)                                   
+      15 +_FRONT_TITLE = re.compile(r"^title:[ \t]*(\S.*)$", re.MULTILINE
+         +)                                                              
+      16 +_FENCE = re.compile(r"^ {0,3}(```|~~~)")                       
+      17 +_H1 = re.compile(r"^#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")         
+      18 +                                                               
+      19 +                                                               
+      20 +def _clean(text: str) -> str:                                  
+      21 +    """Drop NULs and lone surrogates (broken PDF fonts produce 
+         +them; SQLite can't store them)."""                             
+      22 +    return text.replace("\x00", "").encode("utf-8", "replace").
+         +decode("utf-8")                                                
+      23 +                                                               
+      24 +                                                               
+      25 +def _modified(path: Path) -> str:                              
+      26 +    return datetime.fromtimestamp(path.stat().st_mtime).strftim
+         +e("%Y-%m-%d %H:%M:%S")                                         
+      27 +                                                               
+      28 +                                                               
+      29 +def _markdown_title(text: str) -> str:                         
+      30 +    """The front matter's title, else the first level-1 heading
+         + outside a code block, else ""."""                             
+      31 +    body = text                                                
+      32 +    if m := _FRONT_MATTER.match(text):                         
+      33 +        if t := _FRONT_TITLE.search(m[1]):                     
+      34 +            title = t[1].strip().strip("\"'").strip()          
+      35 +            if title:                                          
+      36 +                return title                                   
+      37 +        body = text[m.end() :]                                 
+      38 +    fence = ""                                                 
+      39 +    for line in body.splitlines():                             
+      40 +        if f := _FENCE.match(line):                            
+     … +44 lines (ctrl+o to expand)
+  ⎿  Updated src/knowledgebase/onenote/extract.py +28 -9
+      1 -"""Find .one section files in a notebook folder, a single .one f
+        -ile, or a .onepkg archive."""                                   
+      1 +"""Find section files (.one, Markdown, PDF) in a notebook folder
+        +, a single file, or a .onepkg archive."""                       
+      2 
+      3  import re
+      4  import shutil
+     ...
+       9  from pathlib import Path
+      10 
+      11  SKIP_DIRS = {"OneNote_RecycleBin"}
+      12 +MARKDOWN_SUFFIXES = {".md", ".markdown"}                       
+      13 +PDF_SUFFIXES = {".pdf"}                                        
+      14 +DOCUMENT_SUFFIXES = MARKDOWN_SUFFIXES | PDF_SUFFIXES           
+      15 
+      16  # A trailing date in a folder/package name: "Computer 20261112"
+          , "Computer_2026-11-12",
+      17  # "Computer (11-12-2026)", "Computer - 2026.11.12", "Computer 1
+          1.12.26"
+     ...
+      56 
+      57  def notebook_name_for(path: Path, strip_dates: bool = False) ->
+           str:
+      58      path = path.expanduser().resolve()
+      56 -    name = path.parent.name if path.suffix.lower() == ".one" el
+         -se (path.stem if path.is_file() else path.name)                
+      59 +    if path.is_dir():                                          
+      60 +        name = path.name                                       
+      61 +    elif path.suffix.lower() == ".one" or path.suffix.lower() i
+         +n DOCUMENT_SUFFIXES:                                           
+      62 +        name = path.parent.name  # one section of the notebook 
+         +its folder is                                                  
+      63 +    else:                                                      
+      64 +        name = path.stem if path.is_file() else path.name      
+      65      return strip_date(name) if strip_dates else name
+      66 
+      67 
+     ...
+      70      path: Path  # actual file to parse (may be inside a temp di
+          r)
+      71      notebook: str
+      72      section_group: str  # "Group/Sub" or "" for top level
+      65 -    section: str                                               
+      73 +    section: str  # file name; documents keep their extension, 
+         +so Tips.one and Tips.md don't collide                          
+      74 
+      75      @property
+      76      def source_key(self) -> str:
+     ...
+      79          return "/".join(p for p in (self.notebook, self.section
+          _group, self.section) if p)
+      80 
+      81 
+      82 +def _is_skipped_document(rel: Path) -> bool:                   
+      83 +    """Documents in hidden or dependency folders (.git, .obsidi
+         +an, .venv, node_modules) aren't notes."""                      
+     … +40 lines (ctrl+o to expand)
+  ⎿  Updated src/knowledgebase/ingest.py +6 -5
+       7 
+       8  from .chunking import chunk_text
+       9  from .config import Settings
+      10 +from .documents import parse_file                              
+      11  from .embeddings import LMStudio
+      11 -from .onenote import iter_one_files, parse_one_file            
+      12 +from .onenote import iter_one_files                            
+      13  from .onenote.extract import is_whole_notebook, notebook_name_f
+          or
+      14  from .store import Store
+      15 
+     ...
+      41      notebook: str | None = None,
+      42      strip_dates: bool = False,
+      43  ) -> ImportReport:
+      43 -    """Import a notebook folder, .onepkg or .one file.         
+      44 +    """Import a notebook folder, .onepkg, .one, Markdown or PDF
+         + file.                                                         
+      45 
+      45 -    Pages are matched by notebook name + section path + OneNote
+         - page id, so importing a newer                                 
+      46 +    Pages are matched by notebook name + section path + page id
+         + (OneNote's, or the PDF page number), so importing a newer     
+      47      copy of a notebook under the same name (``notebook``, or th
+          e folder name with ``strip_dates``)
+      48      updates it in place.
+      49      """
+     ...
+      56          if progress:
+      57              progress(f"{sf.section_group + '/' if sf.section_gr
+          oup else ''}{sf.section}")
+      58          try:
+      58 -            pages = parse_one_file(sf.path)                    
+      59 +            pages = parse_file(sf.path)                        
+      60          except Exception as e:  # noqa: BLE001 - keep importing
+           other sections
+      61              rep.errors.append(f"{sf.source_key}: {type(e).__nam
+          e__}: {e}")
+      62              continue
+     ...
+       95          store.delete_pages(stale)
+       96          rep.pages_removed += len(stale)
+       97 
+       97 -    # Sections that disappeared: only when a whole notebook wa
+          -s imported (not a single .one file)                           
+       98 +    # Sections that disappeared: only when a whole notebook wa
+          +s imported (not a single file)                                
+       99      # (sections that failed to parse are in seen_sources, so t
+           heir pages are kept)
+      100      if is_whole_notebook(path):
+      101          gone = [pid for pid, key in store.notebook_sources(nam
+           e) if key not in seen_sources]
+  ⎿  Updated src/knowledgebase/markdown.py +4
+       8  import re
+       9  from pathlib import Path
+      10 
+      11 +from .onenote.extract import MARKDOWN_SUFFIXES                 
+      12 
+      13 +                                                               
+      14  def _table(rows: list[str]) -> list[str]:
+      15      cells = [[c.strip() for c in r.strip().strip("|").split("|"
+          )] for r in rows]
+      16      width = max(len(r) for r in cells)
+     ...
+      27 
+      28  def page_to_markdown(page) -> str:
+      29      """page: a row from the pages table (title, notebook, secti
+          on_group, section, created, modified, text)."""
+      30 +    if page["section"].lower().endswith(tuple(MARKDOWN_SUFFIXES
+         +)):                                                            
+      31 +        return page["text"].strip() + "\n"  # imported from a M
+         +arkdown file: already Markdown                                 
+      32      crumb = " > ".join(x for x in (page["notebook"], page["sect
+          ion_group"], page["section"]) if x)
+      33      meta = [f"*{crumb}*"]
+      34      dates = [f"{k}: {page[k]}" for k in ("created", "modified")
+           if page[k]]
+  ⎿  Updated src/knowledgebase/cli.py +7 -4
+      10  from .config import settings
+      11  from .store import Store
+      12 
+      13 -app = typer.Typer(help="Searchable knowledge base built from On
+         -eNote files.", no_args_is_help=True)                           
+      13 +app = typer.Typer(help="Searchable knowledge base built from On
+         +eNote, Markdown and PDF files.", no_args_is_help=True)         
+      14  console = Console()
+      15 
+      16  CHUNKS_PER_PAGE = 4  # chat/ask: at most this many matching chu
+          nks from one page
+     ...
+      143 
+      144  @app.command("import")
+      145  def import_cmd(
+      146 -    paths: Annotated[list[Path], typer.Argument(help="Notebook
+          - folders, .one or .onepkg files")],                           
+      146 +    paths: Annotated[list[Path], typer.Argument(help="Folders,
+          + or .one, .onepkg, .md or .pdf files")],                      
+      147      as_name: Annotated[
+      148          str | None,
+      149          typer.Option("--as", help="Import as this notebook nam
+           e, e.g. a dated export as a newer copy of 'Computer'"),
+     ...
+      157          ),
+      158      ] = None,
+      159  ):
+      160 -    """Import (or re-import) OneNote notebooks. Unchanged page
+          -s are skipped.                                                
+      160 +    """Import (or re-import) OneNote notebooks, Markdown and P
+          +DF files. Unchanged pages are skipped.                        
+      161 
+      162 +    A folder becomes one notebook, with everything inside it. 
+          +A single file goes into the notebook                          
+      163 +    named after its folder, or the one given with --as.       
+      164 +                                                              
+      165      Pages are matched by notebook name, so importing a newer e
+           xport under the same name
+      166      (via --as or --strip-date) updates that notebook: changed
+           pages are re-indexed, deleted ones removed.
+      167      """
+     ...
+      264      if not yes and not _confirm(f"Remove notebook {notebook!r}
+            ({names[notebook]} pages)?"):
+      265          raise typer.Abort()
+      266      n = store.delete_notebook(notebook)
+      264 -    console.print(f"Removed {n} pages from {notebook!r}. The O
+          -neNote files themselves are untouched.")                      
+      267 +    console.print(f"Removed {n} pages from {notebook!r}. The o
+          +riginal files are untouched.")                                
+      268 
+      269 
+      270  @app.command()
+  ⎿  … +3 files changed
+     src/knowledgebase/chat.py
+     src/knowledgebase/mcp_server.py
+     tests/test_documents.py
+
+⏺ Tests pass. Many real manuals are AES-protected PDFs, which need pypdf's
+  crypto extra, so I'll add that. Then I'll update the docs and try the CLI on a
+  throwaway database.
+
+⏺ Bash(uv add "pypdf[crypto]>=7.4.0" 2>&1 | tail -4
+      python3 - <<'EOF'…)
+  ⎿  Prepared 1 package in 449ms
+     Uninstalled 1 package in 1ms
+     Installed 1 package in 2ms
+     … +48 lines (ctrl+o to expand)
+  ⎿  Updated pyproject.toml +1 -1
+      10      "prompt-toolkit>=3.0.53",
+      11      "pydantic-settings>=2.16.4",
+      12      "pyonenote",
+      13 -    "pypdf>=7.4.0",                                            
+      13 +    "pypdf[crypto]>=7.4.0",                                    
+      14      "rich>=15.0.0",
+      15      "sqlite-vec>=0.1.9",
+      16      "typer>=0.29.4",
+  ⎿  Updated uv.lock +7 -2
+      384      { name = "prompt-toolkit" },
+      385      { name = "pydantic-settings" },
+      386      { name = "pyonenote" },
+      387 -    { name = "pypdf" },                                       
+      387 +    { name = "pypdf", extra = ["crypto"] },                   
+      388      { name = "rich" },
+      389      { name = "sqlite-vec" },
+      390      { name = "typer" },
+     ...
+      402      { name = "prompt-toolkit", specifier = ">=3.0.53" },
+      403      { name = "pydantic-settings", specifier = ">=2.16.4" },
+      404      { name = "pyonenote", git = "https://github.com/DissectMal
+           ware/pyOneNote?rev=228dc663e8433ad8157d2813409428f2e9850338" }
+           ,
+      405 -    { name = "pypdf", specifier = ">=7.4.0" },                
+      405 +    { name = "pypdf", extras = ["crypto"], specifier = ">=7.4.
+          +0" },                                                         
+      406      { name = "rich", specifier = ">=15.0.0" },
+      407      { name = "sqlite-vec", specifier = ">=0.1.9" },
+      408      { name = "typer", specifier = ">=0.29.4" },
+     ...
+      692      { url = "https://files.pythonhosted.org/packages/71/66/ee6
+           56e10e45e7b452921a1dacf4a76878c89885fea815f96b1b55e07ec1a/pypd
+           f-7.4.0-py3-none-any.whl", hash = "sha256:3a424a03c8eb7fee05a7
+           224b74db97f117b2fadb1627bfdee0cf5b27561492e9", size = 439721 }
+           ,
+      693  ]
+      694 
+      695 +[package.optional-dependencies]                               
+      696 +crypto = [                                                    
+      697 +    { name = "cryptography" },                                
+      698 +]                                                             
+      699 +                                                              
+      700  [[package]]
+      701  name = "pytest"
+      702  version = "9.2.0"
+  ⎿  Updated README.md +9 -2
+      1  # KnowledgeBase
+      2 
+      3 -Import OneNote notebooks (`.one` / `.onepkg`) into a local, sear
+        -chable knowledge base and chat with it through Claude (MCP), or 
+        -locally through LM Studio.                                      
+      3 +Import OneNote notebooks (`.one` / `.onepkg`), Markdown and PDF 
+        +files into a local, searchable knowledge base and chat with it t
+        +hrough Claude (MCP), or locally through LM Studio.              
+      4 
+      5  - **Parsing:** [pyOneNote](https://github.com/DissectMalware/pyO
+         neNote) with fixes in `src/knowledgebase/onenote/_pyonenote_fixe
+         s.py`. Each page is rebuilt from its newest revision: title, nes
+         ted outlines and tables. Text from `.txt`/`.pdf` attachments is
+         indexed as separate pages.
+      6  - **Storage:** a single SQLite file (`data/kb.sqlite`). It holds
+          an FTS5 keyword index and a [sqlite-vec](https://github.com/asg
+         017/sqlite-vec) vector index, combined by reciprocal rank fusion
+         .
+     ...
+      24 
+      25  ```sh
+      26  uv run kb import ~/OneNote/Computer           # a notebook fold
+          er, a .one file, or a .onepkg
+      27 +uv run kb import ~/Documents/Manuals          # a folder of .md
+         + / .pdf files (subfolders included)                            
+      28 +uv run kb import router.pdf --as Manuals       # one file, into
+         + the notebook "Manuals"                                        
+      29  uv run kb import-all ~/OneNote                 # every notebook
+           export in a folder, dates stripped from names
+      30  uv run kb remove "Old Notebook"                # delete a noteb
+          ook from the KB
+      31  uv run kb stats
+     ...
+      43  **Thinking:** reasoning models (Qwen3, gemma-4 thinking, etc.)
+          think before answering, which is often much slower. `--no-think
+          ` (on `kb chat` and `kb ask`) or `KB_THINKING=false` skips the
+          thinking step. It sends `reasoning_effort="none"`, and falls ba
+          ck to Qwen's `/no_think` switch if the server rejects that.
+      44 
+      45  - **Re-importing:** run the same command again. Unchanged pages
+           are skipped, edited pages are re-indexed, and deleted pages/se
+          ctions are removed.
+      46 +- **Markdown and PDF files:** importing a folder picks up every
+         + `.md`, `.markdown` and `.pdf` in it, next to any `.one` files 
+         +(hidden folders and `node_modules` are skipped). The folder bec
+         +omes the notebook and each file a section.                     
+      47 +  - A Markdown file is one page, titled by its front matter `ti
+         +tle`, first `# heading` or file name.                          
+      48 +  - A PDF is one page per PDF page (`Manual, p. 12`). Scanned P
+         +DFs without a text layer, and PDFs that need a password, are re
+         +ported as errors.                                              
+      49 +  - A single file goes into the notebook named after its folder
+         +, or the one given with `--as`. Don't add loose files to a note
+         +book you also import as a whole folder or `.onepkg`: the next w
+         +hole import removes everything that isn't in it. Give them thei
+         +r own notebook instead.                                        
+      50 +  - `kb import-all` only looks for OneNote exports, but Markdow
+         +n and PDF files inside those folders are imported too.         
+      51  - **Newer exports of the same notebook:** pages are matched by
+          *notebook name* + section path + OneNote's internal page id, no
+          t by file location. To update `Computer` from a dated export su
+          ch as `Computer 20261112`, use either:
+      52    - `kb import "Computer 20261112" --strip-date`: drops a trail
+          ing date from the folder name (`20261112`, `2026-11-12`, `(11-1
+          2-2026)`, …). Set `KB_STRIP_DATE=true` to make this the default
+          .
+      53    - `kb import "Some Export" --as Computer`: picks the notebook
+           name explicitly.
+     ...
+      128 
+      129  ## Limitations
+      130 
+      124 -- Images, ink and handwriting aren't indexed (no OCR). Only te
+          -xt and text/PDF attachments are.                              
+      131 +- Images, ink and handwriting aren't indexed (no OCR). Only te
+          +xt, text/PDF attachments, and Markdown and PDF files are.     
+      132  - Text order within a page follows OneNote's outline structure
+           . Freely positioned outlines may appear in a different order t
+           han on screen.
+  ⎿  Updated CLAUDE.md +7 -3
+       4 
+       5  ## What this is
+       6 
+       7 -A Python 3.13 / uv project that imports OneNote notebooks (`.on
+         -e` files, folders, `.onepkg`) into a local SQLite knowledge bas
+         -e. The KB supports hybrid keyword + semantic search and is expo
+         -sed to Claude as an MCP server. Embeddings (and the local `kb a
+         -sk` / `kb chat`) come from LM Studio's OpenAI-compatible server
+         -. The original plan is in `plans/onenote-knowledge-base.md`.   
+       7 +A Python 3.13 / uv project that imports OneNote notebooks (`.on
+         +e` files, folders, `.onepkg`), Markdown and PDF files into a lo
+         +cal SQLite knowledge base. The KB supports hybrid keyword + sem
+         +antic search and is exposed to Claude as an MCP server. Embeddi
+         +ngs (and the local `kb ask` / `kb chat`) come from LM Studio's 
+         +OpenAI-compatible server. The original plan is in `plans/onenot
+         +e-knowledge-base.md`.                                          
+       8 
+       9  ## Commands
+      10 
+     ...
+      13  uv run pytest                             # all tests
+      14  uv run pytest tests/test_store.py::test_upsert_search_and_repla
+          ce   # single test
+      15  KB_SAMPLE_NOTEBOOK=/path/to/notebook uv run pytest tests/test_p
+          arse.py   # parse a real notebook
+      16 -uv run kb import <folder|.one|.onepkg>    # incremental: unchan
+         -ged pages skipped, removed ones deleted                        
+      16 +uv run kb import <folder|.one|.onepkg|.md|.pdf>    # incrementa
+         +l: unchanged pages skipped, removed ones deleted               
+      17  uv run kb import "Computer 20261112" --strip-date   # or --as C
+          omputer: update an existing notebook from a newer export
+      18  uv run kb import-all <folder> [--dry-run]          # every expo
+          rt folder in it, dates stripped, newest export per name
+      19  uv run kb remove <notebook> [-y]          # delete a notebook f
+          rom the KB
+     ...
+      31 
+      32  ## Architecture
+      33 
+      34 -Pipeline (`ingest.import_path`): `onenote.extract.iter_one_file
+         -s` → `onenote.parse.parse_one_file` → content-hash diff against
+         - `store.page_hashes` → `chunking.chunk_text` → `Store.upsert_pa
+         -ge` → `embed_missing` (LM Studio).                             
+      34 +Pipeline (`ingest.import_path`): `onenote.extract.iter_one_file
+         +s` → `documents.parse_file` (by extension: `onenote.parse.parse
+         +_one_file`, `parse_markdown`, `parse_pdf`) → content-hash diff 
+         +against `store.page_hashes` → `chunking.chunk_text` → `Store.up
+         +sert_page` → `embed_missing` (LM Studio).                      
+      35 
+      36 +### Markdown and PDF files (`documents.py`)                    
+      37 +                                                               
+      38 +`iter_one_files` also yields `.md`/`.markdown`/`.pdf` files (`D
+         +OCUMENT_SUFFIXES` in `extract.py`). Their section name keeps th
+         +e extension, so `Tips.one` and `Tips.md` get different source k
+         +eys (equal keys would delete each other's pages as stale). Mark
+         +down is one page (`space = "md"`) stored as written, and `page_
+         +to_markdown` returns it verbatim. A PDF is one page per PDF pag
+         +e (`space = "p<n>"`), with layout whitespace collapsed because 
+         +indentation means outline depth in page text. A PDF with no tex
+         +t raises, so it is reported and earlier pages are kept. `find_n
+         +otebooks` (import-all) still requires `.one`/`.onepkg`.        
+      39 +                                                               
+      40  ### OneNote parsing (the fragile part)
+      41 
+      42  - **pyOneNote is patched at runtime.** `_pyonenote_fixes.apply(
+          )` (called on import of `parse.py`) monkeypatches upstream bugs
+          . Its `ObjectSpaceObjectStreamOfIDs.read()` never advanced, so
+          every object reference resolved wrong. Its `PropertySet` lacked
+           `ArrayOfPropertyValues` and nested property-set support. Its `
+          FileNodeListFragment` read nodes until the fragment ran out, pa
+          rsing stale bytes after a list's end as garbage nodes; the patc
+          h stops at the node count from the file's transaction log (`_li
+          st_sizes`). The git dependency is pinned to an exact rev in `py
+          project.toml` because the patch replaces internals. Re-check th
+          e patch before bumping it.
+
+⏺ kb import now takes Markdown and PDF files, either one at a time or as a whole
+  folder:
+
+  uv run kb import ~/Documents/Manuals         # every .md / .markdown / .pdf 
+  inside, subfolders too
+  uv run kb import router.pdf --as Manuals     # one file, into a notebook you 
+  name
+
+  All tests pass, including new ones for this. I also ran the real command on a
+  throwaway database with Markdown, plain, encrypted and text-free PDFs. Your
+  own knowledge base wasn't touched, and nothing is committed.
+
+  - Folders: the folder becomes the notebook and each file becomes a section.
+    Hidden folders and node_modules are skipped. Re-importing works as it does
+    for OneNote: unchanged pages are skipped and deleted files are removed.
+  - Markdown: each file is one page, stored as written. Its title comes from the
+    front matter, the first # heading or the file name.
+  - PDF: each PDF page becomes its own page, titled like Manual, p. 12, so
+    search results and chat citations point to the page number.
+  - PDFs it can't read: scanned PDFs with no text, and PDFs that need a password
+    to open, are reported as errors. If one was imported earlier, its existing
+    pages are kept.
+
+  Things to watch for:
+  - Keep loose files in their own notebook. If you add a PDF to Radio with --as 
+    Radio and later re-import the whole Radio export, the PDF is removed because
+    it isn't in that export.
+  - Files already in your OneNote folders: any Markdown or PDF files there will
+    be picked up the next time you import those folders.
+  - kb import-all still only looks for OneNote exports. Use kb import for a
+    folder that has only documents.
+
+  I added pypdf's crypto extra so it can read encrypted PDFs that open without a
+  password, which is common for manuals. I also updated the README, CLAUDE.md,
+  and the chat and MCP descriptions to mention the new file types. The new
+  parsing code is in src/knowledgebase/documents.py.
+
+✻ Crunched for 1m 43s · done Friday 9:24 PM
+
+❯ can you automatically load the embedding model if it is not loaded on LM      
+  Studio                                                                        
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ LM Studio's REST API already handles this for chat models, so I'll reuse it
+  for embeddings. I'm checking before each embed call, since the MCP server runs
+  long and the model may be unloaded in between. · summary
+
+⏺ Bash(python3 - <<'EOF'
+      import pathlib…)
+  ⎿  brew install cabextract        # only needed for .onepkg files
+     ```
+     … +19 lines (ctrl+o to expand)
+  ⎿  Updated src/knowledgebase/embeddings.py +29 -6
+      52 
+      53      # --- model management (LM Studio REST API, /api/v1 next to
+           the OpenAI-compatible /v1) ---
+      54 
+      55 -    def _rest(self, method: str, path: str, **kw) -> dict:     
+      56 -        root = self.cfg.lmstudio_url.rstrip("/").removesuffix("
+         -/v1")                                                          
+      55 +    def _rest(self, method: str, path: str, url: str = "", **kw
+         +) -> dict:                                                     
+      56 +        root = (url or self.cfg.lmstudio_url).rstrip("/").remov
+         +esuffix("/v1")                                                 
+      57          body = json.dumps(kw["json"]).encode() if "json" in kw
+          else None
+      58          req = urllib.request.Request(
+      59              f"{root}/api/v1/{path}",
+     ...
+      70              reason = getattr(e, "reason", e)
+      71              raise ConnectionError(f"can't reach LM Studio at {r
+          oot} ({reason})") from None
+      72 
+      73 -    def list_models(self) -> list[ModelInfo]:                  
+      74 -        """All models on the server (downloaded or loaded). Old
+         -er servers only report loaded ones."""                         
+      73 +    def list_models(self, embeddings: bool = False) -> list[Mod
+         +elInfo]:                                                       
+      74 +        """All models on the server (downloaded or loaded). Old
+         +er servers only report loaded ones.                            
+      75 +                                                               
+      76 +        ``embeddings`` asks the embedding server, which may be 
+         +a different PC."""                                             
+      77 +        url, client = (self.cfg.embeddings_url, self.embed_clie
+         +nt) if embeddings else ("", self.client)                       
+      78          try:
+      79              models = [
+      80                  ModelInfo(
+     ...
+      85                      params=m.get("params_string") or "",
+      86                      context_length=(m.get("loaded_instances") o
+          r [{}])[0].get("config", {}).get("context_length"),
+      87                  )
+      85 -                for m in self._rest("GET", "models")["models"] 
+      88 +                for m in self._rest("GET", "models", url)["mode
+         +ls"]                                                           
+      89              ]
+      90          except (urllib.error.HTTPError, KeyError, ValueError):
+           # older server without /api/v1: loaded models only
+      91              models = [
+      92                  ModelInfo(m.id, "embedding" if "embed" in m.id.
+          lower() else "llm", True)
+      90 -                for m in self.client.models.list().data        
+      93 +                for m in client.models.list().data             
+      94              ]
+      95          return sorted(models, key=lambda m: m.key.lower())  # s
+          table numbering for `/model N`
+      96 
+     ...
+      110              return
+      111          self._rest("POST", "models/load", json={"model": key},
+            timeout=600)
+      112 
+     … +24 lines (ctrl+o to expand)
+  ⎿  Updated src/knowledgebase/cli.py +2 -2
+      193      if rep.embed_error:
+      194          console.print(
+      195              f"[yellow]Embedding skipped: {rep.embed_error}[/]\
+           n"
+      196 -            "Keyword search works now. Load an embedding model
+          - in LM Studio and run `kb embed`."                            
+      196 +            "Keyword search works now. Check that LM Studio is
+          + running and has the embedding model, then run `kb embed`."   
+      197          )
+      198      return rep
+      199 
+     ...
+      276      try:
+      277          with console.status("Embedding") as status:
+      278              n = embed_missing(store, settings, progress=status
+           .update)
+      279 -    except RuntimeError as e:  # model or size mismatch with t
+          -he stored vectors                                             
+      279 +    except (RuntimeError, ConnectionError) as e:  # model mism
+          +atch, failed model load, or no server                         
+      280          console.print(f"[red]{e}[/]")
+      281          raise typer.Exit(1) from None
+      282      console.print(f"Embedded {n} chunks.")
+  ⎿  Updated README.md +2 -2
+      14  brew install cabextract        # only needed for .onepkg files
+      15  ```
+      16 
+      17 -In LM Studio, start the server and load an embedding model. The
+         - default is Qwen3-Embedding-0.6B (`text-embedding-qwen3-embeddi
+         -ng-0.6b`; download it from LM Studio's Discover tab by searchin
+         -g "qwen3-embedding"):                                          
+      17 +In LM Studio, start the server and download an embedding model;
+         + it is loaded automatically when needed. The default is Qwen3-E
+         +mbedding-0.6B (`text-embedding-qwen3-embedding-0.6b`; download 
+         +it from LM Studio's Discover tab by searching "qwen3-embedding"
+         +):                                                             
+      18 
+      19  ```sh
+      20  lms load text-embedding-qwen3-embedding-0.6b
+     ...
+      55    Without either, the export is imported as a separate notebook
+           named `Computer 20261112`.
+      56  - **A whole folder of exports:** `kb import-all ~/OneNote` impo
+          rts every notebook folder (and `.onepkg`) inside it, with dates
+           stripped: `Computer 20261112` updates `Computer`, `Recipes 202
+          60831` becomes `Recipes`, and so on. If the folder holds severa
+          l exports of one notebook, only the newest (by the date in its
+          name) is imported. `--dry-run` shows the plan; `--keep-date` ke
+          eps the folder names as they are.
+      57  - **Removing a notebook:** `kb remove "Computer 20261112"` dele
+          tes its pages, chunks and embeddings (it asks first; `-y` skips
+           the question). Your OneNote files are never touched.
+      58 -- **No embedding model:** if LM Studio isn't running or has no 
+         -embedding model loaded, import still works with keyword search 
+         -only. Run `kb embed` later to add the embeddings.              
+      58 +- **No embedding model:** if LM Studio isn't running or the emb
+         +edding model isn't downloaded, import still works with keyword 
+         +search only. Run `kb embed` later to add the embeddings.       
+      59  - **Changing embedding model:** vectors from different models c
+          an't be compared, so the KB records which model made them. Set
+          the new one with `kb config set embedding_model NAME`, then run
+           `kb reset-embeddings && kb embed`. Until then, search falls ba
+          ck to keywords and `kb embed` refuses to mix models. Any LM Stu
+          dio embedding model works; nomic, Qwen3-Embedding and Embedding
+          Gemma also get the query/document prefixes they were trained wi
+          th. A KB embedded before this change is assumed to hold `text-e
+          mbedding-nomic-embed-text-v1.5` vectors (the old default): keep
+           that model with `kb config set embedding_model text-embedding-
+          nomic-embed-text-v1.5`, or re-embed.
+      60 
+      61  ### Saved settings and LM Studio on another PC
+  ⎿  Updated CLAUDE.md +2 -2
+      17  uv run kb import "Computer 20261112" --strip-date   # or --as C
+          omputer: update an existing notebook from a newer export
+      18  uv run kb import-all <folder> [--dry-run]          # every expo
+          rt folder in it, dates stripped, newest export per name
+      19  uv run kb remove <notebook> [-y]          # delete a notebook f
+          rom the KB
+      20 -uv run kb embed                           # backfill embeddings
+         - (needs LM Studio + embedding model loaded)                    
+      20 +uv run kb embed                           # backfill embeddings
+         + (needs LM Studio; loads the embedding model)                  
+      21  uv run kb search "query" / kb show <page_id> / kb stats / kb as
+          k "question"
+      22  uv run kb save <page_id>... -o <dir|file.md>   # export pages a
+          s Markdown (markdown.py)
+      23  uv run kb chat [--url HOST] [-m MODEL]    # interactive RAG cha
+          t via LM Studio
+     ...
+      25  uv run kb serve-mcp                       # MCP server on stdio
+      26  ```
+      27 
+      28 -- **LM Studio:** load the embedding model with `~/.cache/lm-stu
+         -dio/bin/lms load text-embedding-qwen3-embedding-0.6b` (the defa
+         -ult since it replaced nomic v1.5).                             
+      28 +- **LM Studio:** `LMStudio.embed` loads the embedding model if 
+         +it's downloaded but not loaded (`ensure_embedding_model`, check
+         +ed on every call, on the `embedding_url` server). To load it by
+         + hand: `~/.cache/lm-studio/bin/lms load text-embedding-qwen3-em
+         +bedding-0.6b` (the default since it replaced nomic v1.5).      
+      29  - **Shell warning:** the shell has `VIRTUAL_ENV=venv` set, so u
+          v prints a mismatch warning on every command. uv still uses `.v
+          env`, and the stray `venv/` dir is unused.
+      30  - **Settings:** `config.py`, in priority order: CLI options (`S
+          ettings.with_changes`, never saved) > per-machine JSON config f
+          ile (`config_path()`, `~/.config/knowledgebase/config.json` or
+          `$KB_CONFIG`; written by `kb config set` and the chat's `/think
+          ` `/model` `/url`; only `CONFIG_KEYS` fields) > `KB_*` env vars
+           > `.env` > defaults. The file beats env on purpose so chat cho
+          ices stick. `tests/conftest.py` points `KB_CONFIG` at a missing
+           file so tests ignore the developer's saved settings. URLs go t
+          hrough `normalize_url` (`host` → `http://host:1234/v1`). `KB_DB
+          _PATH` is expanded for `~`, and relative paths resolve against
+          the project root. The DB defaults to `data/kb.sqlite`, which is
+           gitignored and can be rebuilt by re-importing.
+      31 
+  ⎿  Created tests/test_embeddings.py +76
+       1 +import io                                                      
+       2 +import urllib.error                                            
+       3 +from types import SimpleNamespace                              
+       4 +                                                               
+       5 +import pytest                                                  
+       6 +                                                               
+       7 +from knowledgebase.config import Settings                      
+       8 +from knowledgebase.embeddings import LMStudio                  
+       9 +                                                               
+      10 +KEY = "text-embedding-test"                                    
+      11 +                                                               
+      12 +                                                               
+      13 +@pytest.fixture                                                
+      14 +def lm(monkeypatch):                                           
+      15 +    """An LMStudio whose servers are faked; ``calls`` records R
+         +EST and embedding requests in order."""                        
+      16 +    lm = LMStudio(Settings(lmstudio_url="chat-pc", embedding_ur
+         +l="embed-pc", embedding_model=KEY))                            
+      17 +    lm.calls, lm.server = [], {KEY: False}                     
+      18 +                                                               
+      19 +    def rest(method, path, url="", **kw):                      
+      20 +        lm.calls.append((method, path, url))                   
+      21 +        if method == "POST":                                   
+      22 +            lm.server[kw["json"]["model"]] = True              
+      23 +            return {}                                          
+      24 +        return {"models": [{"key": k, "type": "embedding", "loa
+         +ded_instances": [{}] if on else []}                            
+      25 +                           for k, on in lm.server.items()]}    
+      26 +                                                               
+      27 +    def create(model, input):  # noqa: A002                    
+      28 +        lm.calls.append("embed")                               
+      29 +        return SimpleNamespace(data=[SimpleNamespace(index=i, e
+         +mbedding=[1.0]) for i in range(len(input))])                   
+      30 +                                                               
+      31 +    monkeypatch.setattr(lm, "_rest", rest)                     
+      32 +    lm.embed_client = SimpleNamespace(embeddings=SimpleNamespac
+         +e(create=create))                                              
+      33 +    return lm                                                  
+      34 +                                                               
+      35 +                                                               
+      36 +URL = "http://embed-pc:1234/v1"                                
+      37 +LIST, LOAD = ("GET", "models", URL), ("POST", "models/load", UR
+         +L)                                                             
+      38 +                                                               
+      39 +                                                               
+      40 +def test_loads_embedding_model_on_the_embedding_server(lm):    
+     … +36 lines (ctrl+o to expand)
+
+⏺ Nomic is downloaded but not loaded, so I can test against the real server
+  without touching your Qwen model. I'll use the throwaway database and unload
+  nomic afterwards.
+
+⏺ Bash(python3 - <<'EOF'
+      import pathlib…)
+  ⎿  loaded: ['text-embedding-qwen3-embedding-0.6b']
+     Embedded 13 chunks.
+     loaded: ['text-embedding-qwen3-embedding-0.6b', 'text-embedding-nomic-
+     … +25 lines (ctrl+o to expand)
+  ⎿  Updated README.md +1 -5
+      14  brew install cabextract        # only needed for .onepkg files
+      15  ```
+      16 
+      17 -In LM Studio, start the server and download an embedding model;
+         - it is loaded automatically when needed. The default is Qwen3-E
+         -mbedding-0.6B (`text-embedding-qwen3-embedding-0.6b`; download 
+         -it from LM Studio's Discover tab by searching "qwen3-embedding"
+         -):                                                             
+      17 +In LM Studio, start the server and download an embedding model;
+         + it is loaded automatically when needed. The default is Qwen3-E
+         +mbedding-0.6B (`text-embedding-qwen3-embedding-0.6b`; download 
+         +it from LM Studio's Discover tab by searching "qwen3-embedding"
+         +).                                                             
+      18 
+      19 -```sh                                                          
+      20 -lms load text-embedding-qwen3-embedding-0.6b                   
+      21 -```                                                            
+      22 -                                                               
+      19  ## Usage
+      20 
+      21  ```sh
+
+⏺ The feature works. But git status shows that some of yesterday's edits are no
+  longer listed as changed, while documents.py is still untracked, so I'm
+  checking why.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The embedding model now loads automatically whenever it's needed: kb import,
+  kb embed, kb search, kb ask, kb chat and the MCP server.
+
+  ⚠️ Your latest commit is broken on a fresh checkout. Commit efc4543, which is
+  also on origin/master, has yesterday's Markdown/PDF changes but not the new
+  file src/knowledgebase/documents.py. ingest.py imports that file, so kb import
+  and kb embed will fail on any other clone. It works on this machine because
+  the file is here, just untracked.
+
+  How the loading works
+  - Check before each use: if the model is downloaded but not loaded, it gets
+    loaded first. This also covers the model being unloaded while a chat or the
+    MCP server is still running.
+  - Separate embedding server: if you set embedding_url, the model is loaded on
+    that PC, not the chat one.
+  - When it can't load: if LM Studio is off or the load fails, search falls back
+    to keywords as before. kb embed now shows a short error instead of a
+    traceback.
+  - Not downloaded: it won't download a model for you; that's still done in LM
+    Studio.
+
+  All tests pass, including new ones for this. I also tried it on your LM Studio
+  with the nomic model and a throwaway database: both kb embed and kb search
+  loaded it on their own. I unloaded nomic afterwards, and your Qwen model
+  stayed loaded throughout.
+
+  I updated the README and CLAUDE.md too. None of today's work is committed.
+
+  Do you want me to commit documents.py, its tests and today's embedding
+  changes, then push to origin/master to fix it?
+
+✻ Baked for 1m 1s · done 4:40 AM
+
+❯ seeing error in LM studio log: WARNING] At least one last token in strings    
+  embedded is not SEP. 'tokenizer.ggml.add_eos_token' should be set to 'true'   
+  in the GGUF header                                                            
+
+⏺ That warning may matter: Qwen3-Embedding builds its vector from the last
+  token, and expects that to be an end-of-text token. I'll measure whether it's
+  missing here and what effect it has.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The measurement is still running. It compares search quality with and without
+  the end token, on up to 300 of your own pages, and only reads from your
+  database. I'm not running anything else in the meantime so the results stay
+  reliable, and I'll pick this up when it finishes.
+
+  So far I haven't changed anything for this warning.
+
+✻ Baked for 2m 12s · done 4:43 AM
+
+⏺ Background command "cat >
+  /private/tmp/claude-509/s/465987050675/scratchpad/eos.py <<'EOF' import
+  sqlite3, random, math from openai import OpenAI from knowledgebase.config
+  import settings from knowledgebase.embeddings import QWEN3_QUERY
+  M="text-embedding-qwen3-embedding-0.6b"
+  c=OpenAI(base_url=settings.embeddings_url,api_key="x") def emb(ts):
+  out=[];tok=0 for i in range(0,len(ts),32):
+  r=c.embeddings.create(model=M,input=ts[i:i+32]); out+=[d.embedding for d in
+  sorted(r.data,key=la ... [1433 characters truncated] ... pad/eos.py 2>&1 |
+  grep -v VIRTUAL ls -t ~/.lmstudio/server-logs/*/*
+  ~/.cache/lm-studio/server-logs/*/* 2>/dev/null | head -2 F=$(ls -t
+  ~/.lmstudio/server-logs/*/* ~/.cache/lm-studio/server-logs/*/* 2>/dev/null |
+  head -1); grep -c "not SEP" "$F"; grep "not SEP" "$F" | tail -2" completed
+  (exit code 0)
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ You can ignore that warning. It isn't hurting your search results, so I 
+  haven't changed anything.
+
+  Qwen3-Embedding expects each text to finish with an end-of-text token. The
+  warning says the model file (GGUF) doesn't tell LM Studio to add one. It's
+  about the model file, not an error in your notes or in kb.
+
+  To see if it matters, I took 300 of your pages and searched for each one by
+  its title, with the title and breadcrumb removed from the page text:
+
+  ┌─────────────────────────┬──────────────────┬─────────────────────┐
+  │                         │ Right page first │ Right page in top 5 │
+  ├─────────────────────────┼──────────────────┼─────────────────────┤
+  │ As it is now            │ 67.7%            │ 84.0%               │
+  ├─────────────────────────┼──────────────────┼─────────────────────┤
+  │ End token added by hand │ 66.7%            │ 83.3%               │
+  └─────────────────────────┴──────────────────┴─────────────────────┘
+
+  That gap is only two or three pages out of 300, so it's effectively a tie. The
+  page vectors were also nearly identical either way (average similarity
+  0.997).
+
+  - Adding the token in kb: not worth it. It wouldn't improve results, and I
+    didn't confirm that it silences the warning.
+  - Getting rid of the warning: a different GGUF of the same model with
+    add_eos_token set to true should do it. If you switch, run kb 
+    reset-embeddings and then kb embed so all your vectors come from the same
+    file.
+
+  This test used page titles as searches, so full questions could behave a
+  little differently, but I'd expect the same outcome.
+
+  The broken commit on origin/master still needs fixing, because it's missing
+  documents.py.
+
+  Do you want me to commit documents.py, its tests and the automatic embedding
+  model loading, then push to origin/master?
+
+✻ Baked for 6s · done 4:43 AM
+
+❯ can you test the models on lm studio to find the best models for doing chat.  
+  It needs to run a query quickly, but still give understandable, high quality  
+  answers                                                                       
+
+⏺ I'll start with what's installed, what this Mac can hold, and how chat builds
+  its prompts, so the test matches real use.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I'm building the exact kb chat prompts to test against your chat history, and
+  checking LM Studio's default context size to see how many notes fit. · summary
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+⏺ Default context is 8192, so nearly all the retrieved notes fit. Before timing
+  anything, I'll pull out the facts a correct answer should contain.
+
+  Ran 3 shell commands · 2 failed (ctrl+o to expand)
+
+⏺ g is already an alias in your shell, so those two lookups failed. I'll rerun
+  them under another name, then run the benchmark by itself.
+  Ran 4 shell commands (ctrl+o to expand)
+
+⏺ I've confirmed the correct answers for the checks, and the dentist question
+  will get a "not in your notes" reply. Next I'm benchmarking 14 chat models one
+  at a time, with thinking off and nothing else running alongside. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The benchmark is running: 14 chat models, one after another, each answering 8
+  questions taken mostly from your own chat history. I'm leaving the machine
+  alone until it finishes so the timings are reliable, and I'll continue when
+  it's done.
+
+  For each model I'm recording the time to the first word, the time to the full
+  answer, and the answer itself. I'll then check each answer against your notes
+  and recommend one.
+
+  - Best left alone for now: heavy work on this Mac or chatting in LM Studio
+    would skew the timings.
+  - Your setup: your saved chat model (qwen/qwen3-14b) and your knowledge base
+    aren't being changed. The answers are saved in
+    /private/tmp/claude-509/s/465987050675/scratchpad/bench/results.jsonl.
+
+✻ Brewed for 1m 14s · done 4:53 AM
+
+❯ /recap                                                                        
+  ⎿  We're finding the LM Studio chat model that best balances speed and answer quality for your notes, and a benchmark of 14 models is running now. Next, I'll check the answers against your notes and recommend one.
+
+❯ how many models are completed so far                                          
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ 5 of 14 are done, and the sixth (qwen/qwen3-4b-2507) has just started. Average
+  times per question so far:
+
+  ┌───────────────────────────┬─────────┬──────────┬────────────────────────┐
+  │           Model           │ First   │  Full    │        Problems        │
+  │                           │  word   │  answer  │                        │
+  ├───────────────────────────┼─────────┼──────────┼────────────────────────┤
+  │ qwen2.5-1.5b-instruct-mlx │ 5s      │ 5s       │ none                   │
+  ├───────────────────────────┼─────────┼──────────┼────────────────────────┤
+  │ qwen3.5-2b                │ 5s      │ 10s      │ none                   │
+  ├───────────────────────────┼─────────┼──────────┼────────────────────────┤
+  │ qwen2.5-3b-instruct-mlx   │ 10s     │ 11s      │ none                   │
+  ├───────────────────────────┼─────────┼──────────┼────────────────────────┤
+  │ qwen/qwen3-1.7b           │ 7s      │ 12s      │ none                   │
+  ├───────────────────────────┼─────────┼──────────┼────────────────────────┤
+  │ qwen2.5-2b-instruct       │ 9s      │ 55s      │ 2 errors, 2 answers    │
+  │                           │         │          │ cut off at my limit    │
+  └───────────────────────────┴─────────┴──────────┴────────────────────────┘
+
+  These are speeds only; I haven't checked any answers yet. These five are also
+  among the smallest models, so being quick doesn't mean they're good.
+  qwen2.5-2b-instruct already looks like a poor choice.
+
+  The remaining nine are mostly bigger and will probably take longer each,
+  including your current qwen/qwen3-14b. I'll compare the answers and recommend
+  one when the run finishes.
+
+✻ Baked for 6s · done 5:10 AM
+
+❯ how many models are completed now                                             
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ 9 of 14 are done, and the tenth (qwen/qwen3-8b) has answered 2 of its 8
+  questions. New since last time, average per question:
+
+  ┌────────────────────────┬────────────┬─────────────┬─────────────┐
+  │         Model          │ First word │ Full answer │  Problems   │
+  ├────────────────────────┼────────────┼─────────────┼─────────────┤
+  │ google/gemma-4-e2b     │ 3s         │ 11s         │ none        │
+  ├────────────────────────┼────────────┼─────────────┼─────────────┤
+  │ gemma-3n-e2b-it-text   │ 9s         │ 15s         │ none        │
+  ├────────────────────────┼────────────┼─────────────┼─────────────┤
+  │ phi-4-mini-instruct    │ 12s        │ 18s         │ none        │
+  ├────────────────────────┼────────────┼─────────────┼─────────────┤
+  │ qwen/qwen3-4b-2507     │ 17s        │ 22s         │ none        │
+  ├────────────────────────┼────────────┼─────────────┼─────────────┤
+  │ qwen/qwen3-8b (2 of 8) │ 33s        │ 43s         │ none so far │
+  └────────────────────────┴────────────┴─────────────┴─────────────┘
+
+  google/gemma-4-e2b stands out on speed: it starts answering sooner than any
+  other model so far, even the much smaller ones. I haven't checked answer
+  quality yet, so that's not a recommendation.
+
+  Still to come after qwen3-8b: google/gemma-4-e4b, your current qwen/qwen3-14b,
+  liquid/lfm2-24b-a2b and ternary-bonsai-27b-mlx. I'll check the answers
+  against your notes once the run finishes.
+
+✻ Worked for 5s · done 5:21 AM
+
+⏺ Background command "Benchmark the LM Studio chat models one at a time"
+  completed (exit code 0)
+
+  Ran 5 shell commands (ctrl+o to expand)
+
+⏺ The front-runner is qwen/qwen3-4b-2507, with about 17 of its 22 seconds spent
+  reading notes. I'm running one more check with half the note chunks, then a
+  repeat at 12 to confirm the timing. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+❯ how many models are completed now                                             
+
+⏺ All 14 are done, and my pick is qwen/qwen3-4b-2507. In this test it was about
+  three times faster than your current qwen/qwen3-14b, with equally good
+  answers.
+
+  I checked the answers against your notes. Times are averages per question with
+  thinking off, from one run each:
+
+  ┌────────────────────────┬────────┬─────────┬───────────────────────────┐
+  │         Model          │ First  │  Full   │      Answer quality       │
+  │                        │  word  │ answer  │                           │
+  ├────────────────────────┼────────┼─────────┼───────────────────────────┤
+  │                        │        │         │ Matches the 14B, and      │
+  │ qwen/qwen3-4b-2507     │ 17s    │ 22s     │ cites its pages more      │
+  │                        │        │         │ often                     │
+  ├────────────────────────┼────────┼─────────┼───────────────────────────┤
+  │ qwen/qwen3-14b         │ 54s    │ 61s     │ Very good                 │
+  │ (current)              │        │         │                           │
+  ├────────────────────────┼────────┼─────────┼───────────────────────────┤
+  │ qwen/qwen3-8b          │ 30s    │ 35s     │ Very good, but slower     │
+  │                        │        │         │ than the 4B for no gain   │
+  ├────────────────────────┼────────┼─────────┼───────────────────────────┤
+  │                        │        │         │ Good on facts, but didn't │
+  │ google/gemma-4-e4b     │ 10s*   │ 24s     │  answer the follow-up     │
+  │                        │        │         │ directly                  │
+  ├────────────────────────┼────────┼─────────┼───────────────────────────┤
+  │ google/gemma-4-e2b     │ 3s*    │ 11s     │ Missed an asparagus       │
+  │                        │        │         │ variety                   │
+  ├────────────────────────┼────────┼─────────┼───────────────────────────┤
+  │                        │        │         │ Made things up, including │
+  │ liquid/lfm2-24b-a2b    │ 11s    │ 14s     │  three asparagus          │
+  │                        │        │         │ varieties                 │
+  ├────────────────────────┼────────┼─────────┼───────────────────────────┤
+  │ ternary-bonsai-27b-mlx │ 206s   │ 217s    │ Far too slow; stopped     │
+  │                        │        │         │ after 2 questions         │
+  └────────────────────────┴────────┴─────────┴───────────────────────────┘
+
+  * Both Gemma 4 models print their reasoning into the answer even with thinking
+  off, so those "first words" aren't the real answer.
+
+  The other seven are quick, mostly 5 to 18 seconds, but not reliable enough.
+  For example, phi-4-mini-instruct called raspberries asparagus, and
+  qwen2.5-2b-instruct fell into endless emoji.
+
+  Shared weak spot: your notes mention "sugar babies", but almost every model,
+  including the 4B and 14B, said no melon types were listed. Only
+  gemma-3n-e2b-it-text caught it, and it also listed things that aren't melons.
+
+  Still running: one last check on the 4B, to see if sending it fewer notes
+  makes it faster without hurting the answers. Most of its time goes on reading
+  the notes. I'll report that when it finishes.
+
+  I haven't changed your saved model. To switch:
+
+  uv run kb config set model qwen/qwen3-4b-2507
+
+✻ Sautéed for 1m 41s · done 5:47 AM
+
+⏺ Background command "Time the leading model with fewer notes per question"
+  completed (exit code 0)
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Use qwen/qwen3-4b-2507 with -n 6. Sending it half as many notes nearly halves
+  the wait, and the answers held up:
+
+  ┌──────────────────────────────────────────┬────────────┬─────────────┐
+  │                  Setup                   │ First word │ Full answer │
+  ├──────────────────────────────────────────┼────────────┼─────────────┤
+  │ qwen3-14b, 12 chunks (what you have now) │ 54s        │ 61s         │
+  ├──────────────────────────────────────────┼────────────┼─────────────┤
+  │ qwen3-4b-2507, 12 chunks                 │ 18s        │ 22s         │
+  ├──────────────────────────────────────────┼────────────┼─────────────┤
+  │ qwen3-4b-2507, 6 chunks                  │ 8s         │ 11s         │
+  └──────────────────────────────────────────┴────────────┴─────────────┘
+
+  The 12-chunk repeat came out almost the same as the first run (21.5s vs
+  21.6s), so the timings look consistent.
+
+  With 6 chunks, it still got all three asparagus varieties and their planting
+  dates, your cameras, the Samsung camera, and "not in your notes" for the
+  dentist question. It also still missed the Sugar Baby melons, as it did with
+  12.
+
+  To switch:
+
+  uv run kb config set model qwen/qwen3-4b-2507
+  uv run kb chat -n 6
+
+  - When to use more notes: for broad questions like "everything I've planted",
+    leave out -n 6 to go back to 12, since fewer notes means more chance of
+    missing something.
+  - How far to trust this: it's 8 questions on this Mac, so treat it as a strong
+    hint rather than proof. If an answer looks thin, /model in the chat
+    switches back to the 14B, and that choice is saved.
+
+  I haven't changed your settings, and I unloaded every chat model I tested.
+
+  There are two things I can do next:
+  - Make 6 the default: -n can't be saved at the moment, so you'd have to type
+    it each time.
+  - Hide Gemma 4's reasoning: it currently shows up in the answers as text
+    ending in <channel|>. This only matters if you want to use those models.
+
+  The broken commit on origin/master is also still waiting: it needs
+  documents.py, or kb import fails on any other computer.
+
+  Do you want me to commit documents.py, its tests and the automatic embedding
+  model loading, then push to origin/master?
+
+✻ Sautéed for 7s · done 5:50 AM
+
+❯ yes, commit, then make 6 the default.  show me the results                    
+
+⏺ Committing and pushing first, leaving out .idea/editor.xml since it's an IDE
+  file that isn't part of this work.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The missing files were already in commit 566afeb, so there was nothing new to
+  commit. I'm checking the one commit on origin/master that isn't here yet
+  before making any changes. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ That commit is your own work: it reloads the chat model if LM Studio drops it.
+  It fits cleanly on top of what's here, so I'll fast-forward to it, make 6 the
+  default, and then time a real question.
+
+⏺ Bash(set -e
+      git merge --ff-only -q origin/master…)
+  ⎿  54 passed, 1 skipped in 0.50s
+     diff --git a/README.md b/README.md
+     index da2b65b..f24adb1 100644
+     … +95 lines (ctrl+o to expand)
+  ⎿  Updated .idea/misc.xml +1 -1
+  ⎿  Updated CLAUDE.md +1 -1
+  ⎿  Updated KnowledgeBase.iml +1 -1
+  ⎿  Updated src/knowledgebase/embeddings.py +18 -7
+  ⎿  Updated tests/test_embeddings.py +18
+  ⎿  … +2 files changed
+     src/knowledgebase/cli.py
+     README.md
+  ⎿  (a git step in this command can move the working tree, so these may be
+     its changes, not edits) (ctrl+o to expand)
+  ⎿  (timeout 5m)
+
+⏺ kb chat and kb ask now use 6 note chunks by default, and all tests pass. You
+  can still use -n 12 for broad questions.
+
+  I ran two real questions through kb ask with the new default and
+  qwen/qwen3-4b-2507:
+
+  ┌───────────────────┬──────────────────┬─────────────────────────────────┐
+  │     Question      │       Time       │             Answer              │
+  ├───────────────────┼──────────────────┼─────────────────────────────────┤
+  │ What asparagus    │ 25s, including   │ Mary Washington, Jersey Giant   │
+  │ varieties do we   │ loading the      │ and Purple Passion, with        │
+  │ have              │ model            │ planting dates                  │
+  ├───────────────────┼──────────────────┼─────────────────────────────────┤
+  │ What cameras do I │                  │ K-70, K-5 and K10D, and that    │
+  │  own              │ 10s              │ the K-7 and K20D were given     │
+  │                   │                  │ away                            │
+  └───────────────────┴──────────────────┴─────────────────────────────────┘
+
+  Both match your notes and cite the right pages.
+
+  Commit status
+  - Missing files: you had already committed and pushed documents.py, its tests
+    and the embedding auto-load in 566afeb, so I had nothing to commit. I cloned
+    that commit into a clean folder and its tests pass, so the broken import is
+    fixed.
+  - Your newer commit: your local copy was one commit behind GitHub (b5f499f,
+    which reloads the chat model if it gets unloaded), so I updated it first.
+  - The new default of 6: this is in cli.py and the README, but isn't committed
+    yet.
+
+  You're still on the slower model. Your saved chat model is qwen/qwen3-14b, so
+  the times above won't apply until you switch:
+
+  uv run kb config set model qwen/qwen3-4b-2507
+
+  Do you want me to commit the new default of 6 and push it to origin/master?
+
+✻ Cooked for 1m 7s · done 5:53 AM
+
+❯ yes, commit, then switch to the 4b model                                      
+
+  Pushed to master (ctrl+o to expand)
+
+⏺ Both are done:
+
+  - Default of 6 note chunks: committed and pushed to origin/master as cf73930.
+  - Chat model: qwen/qwen3-4b-2507 is now your saved model, so kb chat and kb 
+    ask use it from now on.
+
+  Just run uv run kb chat. The model loads by itself, so the first answer takes
+  longer (about 25 seconds in my test, against about 10 for the next question).
+
+  If you have a chat open already, restart it to pick up both changes. To go
+  back to the old model, use /model in the chat or run uv run kb config set 
+  model qwen/qwen3-14b.
+
+  The only uncommitted file left is .idea/editor.xml, an IDE settings file that
+  I left alone.
+
+✻ Crunched for 10s · done 5:54 AM
