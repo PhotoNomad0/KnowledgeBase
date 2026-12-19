@@ -17,7 +17,7 @@ uv run kb import <folder|.one|.onepkg|.md|.pdf>    # incremental: unchanged page
 uv run kb import "Computer 20261112" --strip-date   # or --as Computer: update an existing notebook from a newer export
 uv run kb import-all <folder> [--dry-run]          # every export folder in it, dates stripped, newest export per name
 uv run kb remove <notebook> [-y]          # delete a notebook from the KB
-uv run kb embed                           # backfill embeddings (needs LM Studio + embedding model loaded)
+uv run kb embed                           # backfill embeddings (needs LM Studio; loads the embedding model)
 uv run kb search "query" / kb show <page_id> / kb stats / kb ask "question"
 uv run kb save <page_id>... -o <dir|file.md>   # export pages as Markdown (markdown.py)
 uv run kb chat [--url HOST] [-m MODEL]    # interactive RAG chat via LM Studio
@@ -25,7 +25,7 @@ uv run kb models / kb config [set|unset KEY VALUE]   # server's models; saved pe
 uv run kb serve-mcp                       # MCP server on stdio
 ```
 
-- **LM Studio:** load the embedding model with `~/.cache/lm-studio/bin/lms load text-embedding-qwen3-embedding-0.6b` (the default since it replaced nomic v1.5).
+- **LM Studio:** `LMStudio.embed` loads the embedding model if it's downloaded but not loaded (`ensure_embedding_model`, checked on every call, on the `embedding_url` server). To load it by hand: `~/.cache/lm-studio/bin/lms load text-embedding-qwen3-embedding-0.6b` (the default since it replaced nomic v1.5).
 - **Shell warning:** the shell has `VIRTUAL_ENV=venv` set, so uv prints a mismatch warning on every command. uv still uses `.venv`, and the stray `venv/` dir is unused.
 - **Settings:** `config.py`, in priority order: CLI options (`Settings.with_changes`, never saved) > per-machine JSON config file (`config_path()`, `~/.config/knowledgebase/config.json` or `$KB_CONFIG`; written by `kb config set` and the chat's `/think` `/model` `/url`; only `CONFIG_KEYS` fields) > `KB_*` env vars > `.env` > defaults. The file beats env on purpose so chat choices stick. `tests/conftest.py` points `KB_CONFIG` at a missing file so tests ignore the developer's saved settings. URLs go through `normalize_url` (`host` → `http://host:1234/v1`). `KB_DB_PATH` is expanded for `~`, and relative paths resolve against the project root. The DB defaults to `data/kb.sqlite`, which is gitignored and can be rebuilt by re-importing.
 

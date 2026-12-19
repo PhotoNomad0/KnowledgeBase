@@ -193,7 +193,7 @@ def _import_one(store: Store, path: Path, existing: set[str], notebook: str | No
     if rep.embed_error:
         console.print(
             f"[yellow]Embedding skipped: {rep.embed_error}[/]\n"
-            "Keyword search works now. Load an embedding model in LM Studio and run `kb embed`."
+            "Keyword search works now. Check that LM Studio is running and has the embedding model, then run `kb embed`."
         )
     return rep
 
@@ -276,7 +276,7 @@ def embed():
     try:
         with console.status("Embedding") as status:
             n = embed_missing(store, settings, progress=status.update)
-    except RuntimeError as e:  # model or size mismatch with the stored vectors
+    except (RuntimeError, ConnectionError) as e:  # model mismatch, failed model load, or no server
         console.print(f"[red]{e}[/]")
         raise typer.Exit(1) from None
     console.print(f"Embedded {n} chunks.")

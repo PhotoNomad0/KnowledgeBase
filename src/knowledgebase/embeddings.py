@@ -52,8 +52,8 @@ class LMStudio:
 
     # --- model management (LM Studio REST API, /api/v1 next to the OpenAI-compatible /v1) ---
 
-    def _rest(self, method: str, path: str, **kw) -> dict:
-        root = self.cfg.lmstudio_url.rstrip("/").removesuffix("/v1")
+    def _rest(self, method: str, path: str, url: str = "", **kw) -> dict:
+        root = (url or self.cfg.lmstudio_url).rstrip("/").removesuffix("/v1")
         body = json.dumps(kw["json"]).encode() if "json" in kw else None
         req = urllib.request.Request(
             f"{root}/api/v1/{path}",
@@ -70,8 +70,11 @@ class LMStudio:
             reason = getattr(e, "reason", e)
             raise ConnectionError(f"can't reach LM Studio at {root} ({reason})") from None
 
-    def list_models(self) -> list[ModelInfo]:
-        """All models on the server (downloaded or loaded). Older servers only report loaded ones."""
+    def list_models(self, embeddings: bool = False) -> list[ModelInfo]:
+        """All models on the server (downloaded or loaded). Older servers only report loaded ones.
+
+        ``embeddings`` asks the embedding server, which may be a different PC."""
+        url, client = (self.cfg.embeddings_url, self.embed_client) if embeddings else ("", self.client)
         try:
             models = [
                 ModelInfo(
@@ -82,12 +85,12 @@ class LMStudio:
                     params=m.get("params_string") or "",
                     context_length=(m.get("loaded_instances") or [{}])[0].get("config", {}).get("context_length"),
                 )
-                for m in self._rest("GET", "models")["models"]
+                for m in self._rest("GET", "models", url)["models"]
             ]
         except (urllib.error.HTTPError, KeyError, ValueError):  # older server without /api/v1: loaded models only
             models = [
                 ModelInfo(m.id, "embedding" if "embed" in m.id.lower() else "llm", True)
-                for m in self.client.models.list().data
+                for m in client.models.list().data
             ]
         return sorted(models, key=lambda m: m.key.lower())  # stable numbering for `/model N`
 
@@ -107,7 +110,27 @@ class LMStudio:
             return
         self._rest("POST", "models/load", json={"model": key}, timeout=600)
 
+    def ensure_embedding_model(self) -> None:
+        """Load the embedding model on its server if it is downloaded but not loaded."""
+        key = self.cfg.embedding_model
+        try:
+            models = self.list_models(embeddings=True)
+        except ConnectionError:
+            raise
+        except Exception:  # noqa: BLE001 - can't tell (not LM Studio?): let the embedding request decide
+            return
+        if not any(m.key == key and not m.loaded for m in models):
+            return  # loaded, or a name this server doesn't list
+        try:
+            self._rest("POST", "models/load", self.cfg.embeddings_url, json={"model": key}, timeout=600)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            raise RuntimeError(f"LM Studio couldn't load {key}: {e} {detail}".rstrip()) from None
+
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        self.ensure_embedding_model()  # every time: long-running processes (MCP, chat) can outlive a loaded model
         out: list[list[float]] = []
         b = self.cfg.embed_batch
         for i in range(0, len(texts), b):

@@ -14,11 +14,7 @@ uv sync
 brew install cabextract        # only needed for .onepkg files
 ```
 
-In LM Studio, start the server and load an embedding model. The default is Qwen3-Embedding-0.6B (`text-embedding-qwen3-embedding-0.6b`; download it from LM Studio's Discover tab by searching "qwen3-embedding"):
-
-```sh
-lms load text-embedding-qwen3-embedding-0.6b
-```
+In LM Studio, start the server and download an embedding model; it is loaded automatically when needed. The default is Qwen3-Embedding-0.6B (`text-embedding-qwen3-embedding-0.6b`; download it from LM Studio's Discover tab by searching "qwen3-embedding").
 
 ## Usage
 
@@ -55,7 +51,7 @@ uv run kb config                               # show saved settings; kb config 
   Without either, the export is imported as a separate notebook named `Computer 20261112`.
 - **A whole folder of exports:** `kb import-all ~/OneNote` imports every notebook folder (and `.onepkg`) inside it, with dates stripped: `Computer 20261112` updates `Computer`, `Recipes 20260831` becomes `Recipes`, and so on. If the folder holds several exports of one notebook, only the newest (by the date in its name) is imported. `--dry-run` shows the plan; `--keep-date` keeps the folder names as they are.
 - **Removing a notebook:** `kb remove "Computer 20261112"` deletes its pages, chunks and embeddings (it asks first; `-y` skips the question). Your OneNote files are never touched.
-- **No embedding model:** if LM Studio isn't running or has no embedding model loaded, import still works with keyword search only. Run `kb embed` later to add the embeddings.
+- **No embedding model:** if LM Studio isn't running or the embedding model isn't downloaded, import still works with keyword search only. Run `kb embed` later to add the embeddings.
 - **Changing embedding model:** vectors from different models can't be compared, so the KB records which model made them. Set the new one with `kb config set embedding_model NAME`, then run `kb reset-embeddings && kb embed`. Until then, search falls back to keywords and `kb embed` refuses to mix models. Any LM Studio embedding model works; nomic, Qwen3-Embedding and EmbeddingGemma also get the query/document prefixes they were trained with. A KB embedded before this change is assumed to hold `text-embedding-nomic-embed-text-v1.5` vectors (the old default): keep that model with `kb config set embedding_model text-embedding-nomic-embed-text-v1.5`, or re-embed.
 
 ### Saved settings and LM Studio on another PC
