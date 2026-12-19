@@ -13,6 +13,7 @@ from .store import Store
 app = typer.Typer(help="Searchable knowledge base built from OneNote, Markdown and PDF files.", no_args_is_help=True)
 console = Console()
 
+DEFAULT_CHUNKS = 6  # chat/ask: reading the notes is most of the wait; 12 took twice as long for the same answers
 CHUNKS_PER_PAGE = 4  # chat/ask: at most this many matching chunks from one page
 ChunksOpt = Annotated[
     int, typer.Option("--limit", "-n", help="Matching chunks (~2000 chars each) retrieved per question")
@@ -340,7 +341,7 @@ def save(
 @app.command()
 def ask(
     question: str,
-    limit: ChunksOpt = 12,
+    limit: ChunksOpt = DEFAULT_CHUNKS,
     think: ThinkOpt = None,
     url: UrlOpt = None,
     model: ModelOpt = None,
@@ -395,7 +396,7 @@ def _print_chat_help() -> None:
 
 @app.command()
 def chat(
-    limit: ChunksOpt = 12,
+    limit: ChunksOpt = DEFAULT_CHUNKS,
     notebook: Annotated[str | None, typer.Option("--notebook")] = None,
     history: Annotated[int, typer.Option(help="Previous exchanges kept in context")] = 4,
     think: ThinkOpt = None,
