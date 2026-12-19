@@ -22,6 +22,7 @@ uv run kb search "query" / kb show <page_id> / kb stats / kb ask "question"
 uv run kb save <page_id>... -o <dir|file.md>   # export pages as Markdown (markdown.py)
 uv run kb chat [--url HOST] [-m MODEL]    # interactive RAG chat via LM Studio
 uv run kb models / kb config [set|unset KEY VALUE]   # server's models; saved per-machine settings
+uv run python benchmarks/chat_models.py [--url HOST] [--list]   # time chat models, write a workbook to grade (benchmarks/README.md)
 uv run kb serve-mcp                       # MCP server on stdio
 ```
 

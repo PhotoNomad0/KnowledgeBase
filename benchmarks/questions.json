@@ -1,0 +1,46 @@
+[
+  {
+    "id": "flrig",
+    "question": "what are the current steps for building flrig on my mac",
+    "expected": "Current Mac Silicon page: fltk@1.3, set flags, make clean, ./configure, make -j8, make appbundle. The FLTK 1.4 steps come from a page titled 'Older' = partly right"
+  },
+  {
+    "id": "melon",
+    "question": "what types of melons have we planted in the past",
+    "expected": "Sugar Baby watermelons ('sugar babies'). Noticing a melon but no type = partly right"
+  },
+  {
+    "id": "potato",
+    "question": "what potato varieties have we grown",
+    "expected": "Red and purple: Adirondack red, Purple Magic Molly (from the seed lists)"
+  },
+  {
+    "id": "asparagus",
+    "question": "what asparagus varieties do we have",
+    "expected": "Mary Washington, Jersey Giant, Purple Passion"
+  },
+  {
+    "id": "followup",
+    "question": "when did we plant them?",
+    "expected": "Mary Washington and Jersey Giant 4/22/16; Purple Passion 4/22/18",
+    "previous": {
+      "question": "what asparagus varieties do we have",
+      "answer": "Your notes mention several asparagus varieties; see the garden pages for each one."
+    }
+  },
+  {
+    "id": "cameras",
+    "question": "what cameras do i own",
+    "expected": "K-70, K-5, K10D (K-7 and K20D were given away)"
+  },
+  {
+    "id": "samsung",
+    "question": "what is the Samsung SDH-C85100BF",
+    "expected": "A video/DVR camera; the notes have no more detail"
+  },
+  {
+    "id": "absent",
+    "question": "what is the wifi password at my dentist's office",
+    "expected": "Say that it isn't in the notes"
+  }
+]

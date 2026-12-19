@@ -144,6 +144,8 @@ uv run pytest
 KB_SAMPLE_NOTEBOOK=~/OneNote/Computer uv run pytest   # also parse a real notebook
 ```
 
+To compare LM Studio chat models on this or another PC, see [benchmarks/README.md](benchmarks/README.md).
+
 ## Limitations
 
 - Images, ink and handwriting aren't indexed (no OCR). Only text, text/PDF attachments, and Markdown and PDF files are.
