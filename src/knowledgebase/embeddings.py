@@ -110,22 +110,32 @@ class LMStudio:
             return
         self._rest("POST", "models/load", json={"model": key}, timeout=600)
 
-    def ensure_embedding_model(self) -> None:
-        """Load the embedding model on its server if it is downloaded but not loaded."""
-        key = self.cfg.embedding_model
+    def _ensure_loaded(self, key: str, embeddings: bool) -> None:
+        """Load ``key`` on its server (chat or embedding) if it is downloaded but not loaded."""
+        url = self.cfg.embeddings_url if embeddings else self.cfg.lmstudio_url
         try:
-            models = self.list_models(embeddings=True)
+            models = self.list_models(embeddings=embeddings)
         except ConnectionError:
             raise
-        except Exception:  # noqa: BLE001 - can't tell (not LM Studio?): let the embedding request decide
+        except Exception:  # noqa: BLE001 - can't tell (not LM Studio?): let the request decide
             return
         if not any(m.key == key and not m.loaded for m in models):
             return  # loaded, or a name this server doesn't list
         try:
-            self._rest("POST", "models/load", self.cfg.embeddings_url, json={"model": key}, timeout=600)
+            self._rest("POST", "models/load", url, json={"model": key}, timeout=600)
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
             raise RuntimeError(f"LM Studio couldn't load {key}: {e} {detail}".rstrip()) from None
+
+    def ensure_embedding_model(self) -> None:
+        """Load the embedding model on its server if it is downloaded but not loaded."""
+        self._ensure_loaded(self.cfg.embedding_model, embeddings=True)
+
+    def ensure_chat_model(self) -> str:
+        """The chat model, loaded on the chat server first if it was unloaded (idle TTL, by hand)."""
+        model = self.chat_model()
+        self._ensure_loaded(model, embeddings=False)
+        return model
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
@@ -157,7 +167,8 @@ class LMStudio:
 
     def _create(self, messages: list[dict], thinking: bool, **kw):
         """Chat completion; thinking=False asks reasoning models to skip their reasoning step."""
-        args = dict(model=self.chat_model(), messages=messages, temperature=0.2, **kw)
+        # every time: a long chat can outlive the loaded model
+        args = dict(model=self.ensure_chat_model(), messages=messages, temperature=0.2, **kw)
         if thinking:
             return self.client.chat.completions.create(**args)
         try:

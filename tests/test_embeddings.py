@@ -74,3 +74,21 @@ def test_load_failure_and_unreachable_server(lm, monkeypatch):
     with pytest.raises(ConnectionError):
         lm.embed_query("q")
     assert "embed" not in lm.calls
+
+
+def test_reloads_chat_model_before_each_request(lm):
+    chat_url = "http://chat-pc:1234/v1"
+    lm.cfg = lm.cfg.with_changes(chat_model="chat-llm")
+    lm.server = {"chat-llm": True}
+
+    def create(**args):
+        lm.calls.append(("chat", args["model"]))
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="hi"))])
+
+    lm.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    assert lm.chat([{"role": "user", "content": "q"}]) == "hi"
+    assert lm.calls == [("GET", "models", ""), ("chat", "chat-llm")]
+    lm.server["chat-llm"] = False  # unloaded mid-session
+    lm.calls.clear()
+    lm.chat([{"role": "user", "content": "q"}])
+    assert lm.calls == [("GET", "models", ""), ("POST", "models/load", chat_url), ("chat", "chat-llm")]
